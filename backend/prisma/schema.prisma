@@ -1,0 +1,250 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING
+}
+
+enum SenderType {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum InputType {
+  TEXT
+  URL
+  PHONE
+  MIXED
+}
+
+enum AnalysisMode {
+  PROMPT_ONLY
+  RAG
+  RAG_CONTEXT
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum KnowledgeSourceType {
+  OFFICIAL
+  NEWS
+  COMMUNITY
+  INTERNAL
+  FAQ
+}
+
+enum KnowledgeStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum ExperimentRunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id            String         @id @default(cuid())
+  name          String         @db.VarChar(120)
+  email         String         @unique @db.VarChar(191)
+  passwordHash  String         @map("password_hash") @db.VarChar(255)
+  role          UserRole       @default(USER)
+  status        UserStatus     @default(ACTIVE)
+  lastLoginAt   DateTime?      @map("last_login_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  conversations Conversation[]
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  userId     String    @map("user_id")
+  tokenHash  String    @map("token_hash") @db.VarChar(255)
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Conversation {
+  id             String           @id @default(cuid())
+  userId         String           @map("user_id")
+  title          String           @db.VarChar(255)
+  summary        String?          @db.Text
+  activeTopic    String?          @map("active_topic") @db.VarChar(191)
+  lastRiskLevel  RiskLevel?       @map("last_risk_level")
+  lastRiskScore  Int?             @map("last_risk_score")
+  lastMessageAt  DateTime?        @map("last_message_at")
+  deletedAt      DateTime?        @map("deleted_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages       Message[]
+  analyses       AnalysisResult[]
+  retrievalLogs  RetrievalLog[]
+
+  @@index([userId, updatedAt])
+  @@index([userId, lastMessageAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String          @id @default(cuid())
+  conversationId String          @map("conversation_id")
+  senderType     SenderType      @map("sender_type")
+  content        String          @db.LongText
+  messageOrder   Int             @map("message_order")
+  inputType      InputType       @default(TEXT) @map("input_type")
+  attachments    Json?           @map("attachments_json")
+  tokenCount     Int?            @map("token_count")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userAnalyses   AnalysisResult[] @relation("UserMessageAnalysis")
+  assistantAnalyses AnalysisResult[] @relation("AssistantMessageAnalysis")
+  retrievalLogs  RetrievalLog[]
+
+  @@unique([conversationId, messageOrder])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model AnalysisResult {
+  id                 String       @id @default(cuid())
+  conversationId     String       @map("conversation_id")
+  userMessageId      String       @map("user_message_id")
+  assistantMessageId String       @map("assistant_message_id")
+  mode               AnalysisMode
+  riskLevel          RiskLevel    @map("risk_level")
+  riskScore          Int          @map("risk_score")
+  confidenceNote     String?      @map("confidence_note") @db.Text
+  summary            String       @db.Text
+  suspiciousSigns    Json         @map("suspicious_signs_json")
+  evidence           Json         @map("evidence_json")
+  recommendations    Json         @map("recommendations_json")
+  followUpQuestions  Json         @map("follow_up_questions_json")
+  providerName       String       @default("google") @map("provider_name") @db.VarChar(50)
+  modelName          String       @map("model_name") @db.VarChar(120)
+  retrievalCount     Int          @default(0) @map("retrieval_count")
+  latencyMs          Int?         @map("latency_ms")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  conversation       Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userMessage        Message      @relation("UserMessageAnalysis", fields: [userMessageId], references: [id], onDelete: Cascade)
+  assistantMessage   Message      @relation("AssistantMessageAnalysis", fields: [assistantMessageId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([userMessageId])
+  @@index([assistantMessageId])
+  @@map("analysis_results")
+}
+
+model KnowledgeDocument {
+  id           String            @id @default(cuid())
+  title        String            @db.VarChar(255)
+  sourceType   KnowledgeSourceType @map("source_type")
+  sourceName   String?           @map("source_name") @db.VarChar(191)
+  sourceUrl    String?           @map("source_url") @db.VarChar(500)
+  category     String            @db.VarChar(120)
+  contentRaw   String            @map("content_raw") @db.LongText
+  trustScore   Decimal           @map("trust_score") @db.Decimal(4, 2)
+  language     String            @default("vi") @db.VarChar(10)
+  status       KnowledgeStatus   @default(ACTIVE)
+  publishedAt  DateTime?         @map("published_at")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+  chunks       KnowledgeChunk[]
+
+  @@index([sourceType, category])
+  @@index([status, publishedAt])
+  @@map("knowledge_documents")
+}
+
+model KnowledgeChunk {
+  id           String            @id @default(cuid())
+  documentId   String            @map("document_id")
+  chunkIndex   Int               @map("chunk_index")
+  content      String            @db.LongText
+  tokenCount   Int?              @map("token_count")
+  vectorRef    String?           @map("vector_ref") @db.VarChar(191)
+  metadata     Json?             @map("metadata_json")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+  document     KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, chunkIndex])
+  @@index([vectorRef])
+  @@map("knowledge_chunks")
+}
+
+model RetrievalLog {
+  id             String       @id @default(cuid())
+  conversationId String?      @map("conversation_id")
+  messageId      String?      @map("message_id")
+  queryText      String       @map("query_text") @db.Text
+  topK           Int          @default(5) @map("top_k")
+  filters        Json?        @map("filters_json")
+  results        Json         @map("results_json")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  message        Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, createdAt])
+  @@index([messageId])
+  @@map("retrieval_logs")
+}
+
+model ExperimentRun {
+  id          String              @id @default(cuid())
+  name        String              @db.VarChar(191)
+  mode        AnalysisMode
+  datasetName String              @map("dataset_name") @db.VarChar(191)
+  status      ExperimentRunStatus @default(PENDING)
+  startedAt   DateTime?           @map("started_at")
+  finishedAt  DateTime?           @map("finished_at")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  results     ExperimentResult[]
+
+  @@index([status, createdAt])
+  @@map("experiment_runs")
+}
+
+model ExperimentResult {
+  id               String        @id @default(cuid())
+  runId            String        @map("run_id")
+  inputText        String        @map("input_text") @db.Text
+  groundTruthLabel String?       @map("ground_truth_label") @db.VarChar(100)
+  predictedLabel   String?       @map("predicted_label") @db.VarChar(100)
+  predictedScore   Decimal?      @map("predicted_score") @db.Decimal(5, 2)
+  isCorrect        Boolean?      @map("is_correct")
+  notes            String?       @db.Text
+  createdAt        DateTime      @default(now()) @map("created_at")
+  run              ExperimentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, createdAt])
+  @@map("experiment_results")
+}

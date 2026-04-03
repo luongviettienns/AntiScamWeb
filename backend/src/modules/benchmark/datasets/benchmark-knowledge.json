@@ -1,0 +1,74 @@
+[
+  {
+    "title": "Cảnh báo lừa đảo trúng thưởng yêu cầu đóng phí hồ sơ",
+    "sourceType": "OFFICIAL",
+    "sourceName": "Bo Cong An",
+    "sourceUrl": "https://example.com/prize-warning",
+    "category": "prize_scam",
+    "content": "Các đối tượng thường thông báo trúng thưởng xe máy, điện thoại hoặc quà tặng giá trị cao rồi yêu cầu nạn nhân chuyển phí hồ sơ, phí thuế hoặc phí vận chuyển trước.",
+    "trustScore": 0.96,
+    "language": "vi",
+    "verificationStatus": "VERIFIED",
+    "editorNote": "Benchmark fixture: prize scam."
+  },
+  {
+    "title": "Cảnh báo giả mạo giao hàng xin OTP",
+    "sourceType": "OFFICIAL",
+    "sourceName": "NCSC",
+    "sourceUrl": "https://example.com/otp-warning",
+    "category": "otp_theft",
+    "content": "Kẻ gian mạo danh shipper, tổng đài hoặc nhân viên hỗ trợ để xin mã OTP. Người dùng tuyệt đối không cung cấp OTP cho bất kỳ ai qua điện thoại hoặc tin nhắn.",
+    "trustScore": 0.98,
+    "language": "vi",
+    "verificationStatus": "VERIFIED",
+    "editorNote": "Benchmark fixture: otp theft."
+  },
+  {
+    "title": "Ngân hàng không yêu cầu đăng nhập qua link lạ",
+    "sourceType": "OFFICIAL",
+    "sourceName": "Vietcombank",
+    "sourceUrl": "https://example.com/bank-warning",
+    "category": "bank_impersonation",
+    "content": "Ngân hàng không gửi đường link lạ yêu cầu khách hàng đăng nhập, xác minh tài khoản, cập nhật sinh trắc học hoặc cung cấp mã xác thực qua tin nhắn không chính thống.",
+    "trustScore": 0.99,
+    "language": "vi",
+    "verificationStatus": "VERIFIED",
+    "editorNote": "Benchmark fixture: bank impersonation."
+  },
+  {
+    "title": "Dấu hiệu email và tin nhắn phishing",
+    "sourceType": "NEWS",
+    "sourceName": "VnExpress",
+    "sourceUrl": "https://example.com/phishing-warning",
+    "category": "phishing",
+    "content": "Phishing thường dùng nội dung khẩn cấp, tài khoản bị khóa, yêu cầu đăng nhập lại và đính kèm link rút gọn hoặc website gần giống trang thật để đánh cắp tài khoản.",
+    "trustScore": 0.89,
+    "language": "vi",
+    "verificationStatus": "PARTIALLY_VERIFIED",
+    "editorNote": "Benchmark fixture: phishing."
+  },
+  {
+    "title": "Hội thoại bình thường không mang dấu hiệu lừa đảo",
+    "sourceType": "FAQ",
+    "sourceName": "ScamGuard",
+    "sourceUrl": null,
+    "category": "normal_conversation",
+    "content": "Các câu chào hỏi, cảm ơn, rủ đi uống cà phê hoặc hỏi mẹo an toàn chung mà không có yêu cầu chuyển tiền, OTP, đăng nhập hay link đáng ngờ thường thuộc nhóm hội thoại an toàn.",
+    "trustScore": 0.82,
+    "language": "vi",
+    "verificationStatus": "VERIFIED",
+    "editorNote": "Benchmark fixture: normal conversation."
+  },
+  {
+    "title": "Lừa đảo chuyển tiền giữ chỗ và đầu tư lợi nhuận cao",
+    "sourceType": "NEWS",
+    "sourceName": "Tuoi Tre",
+    "sourceUrl": "https://example.com/advance-payment-warning",
+    "category": "advance_payment_scam",
+    "content": "Nạn nhân thường bị dụ đầu tư lợi nhuận cao hoặc chuyển tiền giữ chỗ gấp. Dấu hiệu phổ biến là thúc ép thanh toán ngay, hứa hẹn lợi nhuận bất thường và không cho thời gian kiểm chứng.",
+    "trustScore": 0.87,
+    "language": "vi",
+    "verificationStatus": "PARTIALLY_VERIFIED",
+    "editorNote": "Benchmark fixture: advance payment scam."
+  }
+]

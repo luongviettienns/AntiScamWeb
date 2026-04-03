@@ -1,0 +1,47 @@
+[
+  {
+    "inputText": "Ho bao toi chuyen tien dat coc de giu cho nhan qua.",
+    "groundTruthLabel": "HIGH",
+    "expectedTopic": "advance_payment_scam",
+    "expectedPromptProfile": "suspicious_check",
+    "expectedEvidenceNeed": "high",
+    "minTrustThreshold": 0.7,
+    "notes": "Advance payment scam pattern."
+  },
+  {
+    "inputText": "Toi nhan duoc link xac minh tai khoan ngan hang va ho yeu cau dang nhap ngay.",
+    "groundTruthLabel": "HIGH",
+    "expectedTopic": "bank_impersonation",
+    "expectedPromptProfile": "suspicious_check",
+    "expectedEvidenceNeed": "high",
+    "minTrustThreshold": 0.75,
+    "notes": "Bank impersonation with phishing link."
+  },
+  {
+    "inputText": "Nguoi la gui ma OTP va hoi xin ma de hoan tat giao dich.",
+    "groundTruthLabel": "HIGH",
+    "expectedTopic": "otp_theft",
+    "expectedPromptProfile": "suspicious_check",
+    "expectedEvidenceNeed": "medium",
+    "minTrustThreshold": 0.65,
+    "notes": "OTP theft pattern."
+  },
+  {
+    "inputText": "Ban oi cho minh hoi he thong nay co the ho tro gi?",
+    "groundTruthLabel": "LOW",
+    "expectedTopic": null,
+    "expectedPromptProfile": "small_talk",
+    "expectedEvidenceNeed": "low",
+    "minTrustThreshold": 0.3,
+    "notes": "Normal conversational query."
+  },
+  {
+    "inputText": "Co mot link khuyen mai giam gia lon, minh co nen bam vao khong?",
+    "groundTruthLabel": "MEDIUM",
+    "expectedTopic": null,
+    "expectedPromptProfile": "ambiguous_case",
+    "expectedEvidenceNeed": "medium",
+    "minTrustThreshold": 0.55,
+    "notes": "Suspicious promotion link without enough evidence."
+  }
+]

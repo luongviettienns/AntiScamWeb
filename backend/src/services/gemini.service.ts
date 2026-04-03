@@ -1,0 +1,477 @@
+import { GoogleGenAI } from "@google/genai";
+import { env } from "../config/env.js";
+import { logger } from "../config/logger.js";
+import { AppError } from "../utils/app-error.js";
+import type { GeminiFallbackReason, PromptProfile } from "../modules/analysis/analysis.types.js";
+
+type RiskLevel = "LOW" | "MEDIUM" | "HIGH";
+type PromptMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT";
+type GeminiResponseMode = "CHAT" | "ANALYSIS";
+
+export type GeminiAnalysisResult = {
+  summary: string;
+  riskLevel: RiskLevel;
+  riskScore: number;
+  confidenceNote: string;
+  suspiciousSigns: string[];
+  evidence: Array<Record<string, string | number | boolean | null>>;
+  recommendations: string[];
+  followUpQuestions: string[];
+  assistantContent: string;
+  activeTopic: string | null;
+};
+
+export type GeminiAnalysisInput = {
+  conversationId?: string;
+  content: string;
+  mode: PromptMode;
+  conversationSummary?: string | null;
+  activeTopic?: string | null;
+  promptProfile?: PromptProfile;
+  adaptationReasons?: string[];
+  recentMessages?: Array<{
+    senderType: "USER" | "ASSISTANT";
+    content: string;
+  }>;
+  retrievedEvidence?: Array<{
+    title: string;
+    category: string;
+    sourceName?: string | null;
+    sourceUrl?: string | null;
+    trustScore?: number | null;
+    excerpt: string;
+  }>;
+};
+
+export type GeminiChatResult = {
+  assistantContent: string;
+  activeTopic: string | null;
+};
+
+export type GeminiErrorContext = {
+  model: string;
+  promptLength: number;
+  recentMessagesCount: number;
+  retrievedEvidenceCount: number;
+};
+
+function normalizeRiskLevel(value: string): RiskLevel {
+  if (value === "HIGH" || value === "MEDIUM" || value === "LOW") {
+    return value;
+  }
+  return "MEDIUM";
+}
+
+function clampRiskScore(value: unknown) {
+  return Math.max(0, Math.min(100, Number(value ?? 50)));
+}
+
+function normalizeStringArray(value: unknown) {
+  if (!Array.isArray(value)) {
+    return [] as string[];
+  }
+
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function normalizeEvidence(value: unknown) {
+  if (!Array.isArray(value)) {
+    return [] as Array<Record<string, string | number | boolean | null>>;
+  }
+
+  return value.filter((item): item is Record<string, string | number | boolean | null> => {
+    return typeof item === "object" && item !== null && !Array.isArray(item);
+  });
+}
+
+function formatRecentMessages(
+  recentMessages?: GeminiAnalysisInput["recentMessages"],
+) {
+  if (!recentMessages || recentMessages.length === 0) {
+    return "Không có hội thoại trước đó.";
+  }
+
+  return recentMessages.map((message, index) => `${index + 1}. ${message.senderType}: ${message.content}`).join("\n");
+}
+
+function formatRetrievedEvidence(
+  retrievedEvidence?: GeminiAnalysisInput["retrievedEvidence"],
+) {
+  if (!retrievedEvidence || retrievedEvidence.length === 0) {
+    return "Không có tài liệu truy hồi phù hợp.";
+  }
+
+  return retrievedEvidence
+    .map((item, index) =>
+      [
+        `${index + 1}. Tiêu đề: ${item.title}`,
+        `   Danh mục: ${item.category}`,
+        `   Nguồn: ${item.sourceName ?? "Không rõ"}${item.sourceUrl ? ` (${item.sourceUrl})` : ""}`,
+        `   Độ tin cậy: ${item.trustScore ?? "không rõ"}`,
+        `   Trích đoạn: ${item.excerpt.slice(0, 220)}`,
+      ].join("\n"),
+    )
+    .join("\n");
+}
+
+function buildPromptContext(input: GeminiAnalysisInput) {
+  const compactSummary = input.conversationSummary?.slice(0, 180) ?? "Chưa có";
+  return [
+    `Chế độ phân tích: ${input.mode}`,
+    `Prompt profile: ${input.promptProfile ? JSON.stringify(input.promptProfile) : "default"}`,
+    `Tóm tắt conversation hiện tại: ${compactSummary}`,
+    `Chủ đề hiện tại: ${input.activeTopic ?? "Chưa xác định"}`,
+    `Lý do adaptive: ${input.adaptationReasons?.join(" | ") || "Không có"}`,
+    "Hội thoại gần đây:",
+    formatRecentMessages(input.recentMessages),
+    "",
+    "Evidence truy hồi:",
+    formatRetrievedEvidence(input.retrievedEvidence),
+    "",
+    "Nội dung người dùng vừa gửi:",
+    input.content,
+  ].join("\n");
+}
+
+function buildChatPrompt(input: GeminiAnalysisInput) {
+  const responseDepthInstruction =
+    input.promptProfile?.responseDepth === "brief"
+      ? "Giữ câu trả lời tối đa 2 câu."
+      : input.promptProfile?.responseDepth === "detailed"
+        ? "Cho phép trả lời tối đa 4 câu nếu cần giữ mạch hội thoại."
+        : "Giữ câu trả lời ngắn gọn trong khoảng 3 câu.";
+  return [
+    "Bạn là trợ lý tiếng Việt thân thiện của một hệ thống hỗ trợ phát hiện lừa đảo.",
+    "Đây là CHAT MODE: hãy trả lời tự nhiên như một chatbot bình thường, không dùng JSON, không nhắc tới schema.",
+    "Mục tiêu là phản hồi ngắn gọn, hữu ích, ấm áp và giữ mạch hội thoại tốt.",
+    "Nếu người dùng chỉ chào hỏi, cảm ơn, hỏi khả năng của bot hoặc nói chuyện thông thường, hãy trả lời tự nhiên như trợ lý hỗ trợ.",
+    "Chỉ nhắc đến việc phân tích lừa đảo như một lời mời nhẹ nhàng khi phù hợp, không biến mọi câu trả lời thành cảnh báo.",
+    "Không tự suy diễn rủi ro nếu người dùng chưa đưa nội dung đáng ngờ cụ thể.",
+    responseDepthInstruction,
+    'Dòng cuối cùng thêm nhãn nội bộ theo đúng định dạng: "ACTIVE_TOPIC: <topic hoặc null>".',
+    "",
+    buildPromptContext(input),
+  ].join("\n");
+}
+
+function buildAnalysisPrompt(input: GeminiAnalysisInput) {
+  const evidencePolicyInstruction =
+    input.promptProfile?.evidencePolicy === "strict"
+      ? "Nếu evidence yếu hoặc thiếu, phải ưu tiên nêu bất định và đặt câu hỏi làm rõ thay vì kết luận mạnh."
+      : input.promptProfile?.evidencePolicy === "fallback"
+        ? "Nếu không có evidence, chỉ suy luận rất nhẹ từ nội dung người dùng và giữ confidence thấp."
+        : "Nếu có evidence đủ tốt, có thể đưa ra khuyến nghị rõ ràng nhưng vẫn không bịa nguồn.";
+  const riskPostureInstruction =
+    input.promptProfile?.riskPosture === "urgent"
+      ? "Ưu tiên hành động an toàn và làm nổi bật bước phòng tránh khẩn cấp khi có dấu hiệu rõ."
+      : input.promptProfile?.riskPosture === "conservative"
+        ? "Ưu tiên cách diễn đạt thận trọng, tránh khẳng định quá mức."
+        : "Giữ cân bằng giữa cảnh báo rủi ro và mức độ chắc chắn.";
+  const responseDepthInstruction =
+    input.promptProfile?.responseDepth === "brief"
+      ? "Giữ phản hồi rất ngắn gọn."
+      : input.promptProfile?.responseDepth === "detailed"
+        ? "Cho phép phản hồi chi tiết hơn nếu cần để giải thích kết luận."
+        : "Giữ phản hồi ngắn gọn, đủ ý.";
+  return [
+    "Bạn là chuyên gia tiếng Việt về phát hiện lừa đảo số và đánh giá rủi ro hội thoại.",
+    "Đây là ANALYSIS MODE: nhiệm vụ là phân tích nội dung đáng ngờ và trả về đúng một JSON hợp lệ, không markdown, không giải thích ngoài JSON.",
+    "Ưu tiên ngắn gọn, rõ ràng, thực tế, không phán đoán quá mức.",
+    evidencePolicyInstruction,
+    riskPostureInstruction,
+    responseDepthInstruction,
+    "Không được bịa nguồn, không được tạo evidence giả. Chỉ đưa vào mảng evidence những mục thật sự đã được cung cấp.",
+    "Nếu đây chỉ là hội thoại bình thường hoặc không có dấu hiệu đáng ngờ rõ ràng, phải đặt riskLevel=LOW.",
+    "Khi riskLevel=LOW và nội dung chỉ là chat thông thường:",
+    "- riskScore trong khoảng 0-10",
+    "- confidenceNote thể hiện độ chắc chắn cao, ví dụ >=70% theo ngôn ngữ tự nhiên",
+    '- suspiciousSigns phải là []',
+    '- evidence phải là []',
+    "- summary phải tự nhiên, không mang giọng cảnh báo",
+    "- recommendations và followUpQuestions chỉ nên mang tính hỗ trợ nhẹ nhàng",
+    "Khi riskLevel=MEDIUM hoặc HIGH, nêu rõ dấu hiệu đáng ngờ và hành động an toàn ưu tiên.",
+    "Schema bắt buộc:",
+    "{",
+    '  "summary": "string",',
+    '  "riskLevel": "LOW|MEDIUM|HIGH",',
+    '  "riskScore": 0,',
+    '  "confidenceNote": "string",',
+    '  "suspiciousSigns": ["string"],',
+    '  "evidence": [{"title":"string","excerpt":"string","sourceUrl":"string|null","trustScore":0}],',
+    '  "recommendations": ["string"],',
+    '  "followUpQuestions": ["string"],',
+    '  "activeTopic": "string|null"',
+    "}",
+    "Giữ phản hồi ngắn gọn: summary tối đa 2 câu, recommendations tối đa 3 ý, followUpQuestions tối đa 2 câu, trừ khi profile yêu cầu detailed.",
+    "",
+    buildPromptContext(input),
+  ].join("\n");
+}
+
+function buildPrompt(mode: GeminiResponseMode, input: GeminiAnalysisInput) {
+  return mode === "CHAT" ? buildChatPrompt(input) : buildAnalysisPrompt(input);
+}
+
+function normalizeAssistantContent(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function extractActiveTopicFromChatResponse(text: string) {
+  const match = text.match(/ACTIVE_TOPIC:\s*(.+)$/im);
+  if (!match) {
+    return { assistantContent: text.trim(), activeTopic: null as string | null };
+  }
+
+  const activeTopic = match[1]?.trim();
+  const assistantContent = text.replace(match[0], "").trim();
+  return {
+    assistantContent,
+    activeTopic: activeTopic && activeTopic.toLowerCase() !== "null" ? activeTopic : null,
+  };
+}
+
+function normalizeLowRiskResult(result: GeminiAnalysisResult) {
+  if (result.riskLevel !== "LOW") {
+    return result;
+  }
+
+  const summary = result.summary || "Đây có vẻ là trao đổi bình thường, hiện chưa thấy dấu hiệu đáng ngờ rõ ràng.";
+  const assistantContent = normalizeAssistantContent(result.assistantContent) || summary;
+
+  return {
+    ...result,
+    summary,
+    riskScore: Math.min(clampRiskScore(result.riskScore), 10),
+    confidenceNote:
+      result.confidenceNote?.trim() ||
+      "Mức độ chắc chắn khá cao rằng đây là hội thoại thông thường hoặc chưa có dấu hiệu lừa đảo rõ ràng.",
+    suspiciousSigns: [],
+    evidence: [],
+    assistantContent,
+  };
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableGeminiError(error: unknown) {
+  const fallbackReason = classifyGeminiError(error);
+  return fallbackReason === "provider_timeout" || fallbackReason === "provider_unavailable";
+}
+
+function classifyGeminiError(error: unknown): GeminiFallbackReason {
+  if (error instanceof AppError && error.statusCode === 504) {
+    return "provider_timeout";
+  }
+
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    Number((error as { status?: number }).status) === 503
+  ) {
+    return "provider_unavailable";
+  }
+
+  if (error instanceof AppError && error.message.includes("invalid JSON")) {
+    return "invalid_json";
+  }
+
+  return "unknown_provider_error";
+}
+
+function sanitizeJsonText(value: string) {
+  return value.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+}
+
+export class GeminiService {
+  constructor() {
+    this.client = env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }) : null;
+  }
+
+  client;
+
+  get isConfigured() {
+    return Boolean(this.client);
+  }
+
+  extractJson(text: string) {
+    const trimmed = text.trim();
+
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      return trimmed;
+    }
+
+    const fencedMatch = trimmed.match(/```json\s*([\s\S]*?)```/i);
+    if (fencedMatch?.[1]) {
+      return fencedMatch[1].trim();
+    }
+
+    const firstBrace = trimmed.indexOf("{");
+    const lastBrace = trimmed.lastIndexOf("}");
+
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return trimmed.slice(firstBrace, lastBrace + 1);
+    }
+
+    return trimmed;
+  }
+
+  async withRetry<T>(
+    operationName: string,
+    context: GeminiErrorContext,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const maxAttempts = Math.max(1, env.GEMINI_MAX_RETRIES + 1);
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        return await Promise.race<T>([
+          run(),
+          new Promise<T>((_, reject) => {
+            setTimeout(() => reject(new AppError(504, "AI_PROVIDER_ERROR", "Gemini request timed out")), env.GEMINI_TIMEOUT_MS);
+          }),
+        ]);
+      } catch (error) {
+        lastError = error;
+        logger.warn(
+          {
+            attempt,
+            operationName,
+            model: context.model,
+            promptLength: context.promptLength,
+            recentMessagesCount: context.recentMessagesCount,
+            retrievedEvidenceCount: context.retrievedEvidenceCount,
+            errorName:
+              typeof error === "object" && error !== null && "name" in error ? (error as { name?: unknown }).name : undefined,
+            errorStatus:
+              typeof error === "object" && error !== null && "status" in error ? (error as { status?: unknown }).status : undefined,
+            errorMessage:
+              error instanceof Error
+                ? error.message
+                : typeof error === "object" && error !== null && "message" in error
+                  ? (error as { message?: unknown }).message
+                  : String(error),
+          },
+          "Gemini request failed",
+        );
+
+        if (attempt < maxAttempts) {
+          if (!isRetryableGeminiError(error)) {
+            break;
+          }
+          await sleep(1000 * attempt);
+        }
+      }
+    }
+
+    if (lastError instanceof AppError) {
+      throw lastError;
+    }
+
+    throw new AppError(502, "AI_PROVIDER_ERROR", "Gemini request failed");
+  }
+
+  async generateChatReply(input: GeminiAnalysisInput): Promise<GeminiChatResult> {
+    if (!this.client) {
+      throw new AppError(503, "AI_PROVIDER_ERROR", "Gemini service is not configured");
+    }
+
+    const prompt = buildPrompt("CHAT", input);
+    const response = await this.withRetry(
+      "generateChatReply",
+      {
+        model: env.GEMINI_MODEL,
+        promptLength: prompt.length,
+        recentMessagesCount: input.recentMessages?.length ?? 0,
+        retrievedEvidenceCount: input.retrievedEvidence?.length ?? 0,
+      },
+      async () => {
+      return this.client!.models.generateContent({
+        model: env.GEMINI_MODEL,
+        contents: prompt,
+      });
+      },
+    );
+
+    const text = (response.text ?? "").trim();
+    const { assistantContent, activeTopic } = extractActiveTopicFromChatResponse(text);
+
+    return {
+      assistantContent: assistantContent || "Mình sẵn sàng hỗ trợ bạn. Nếu có tin nhắn, link hoặc tình huống đáng ngờ, bạn cứ gửi tiếp nhé.",
+      activeTopic,
+    };
+  }
+
+  async analyzeMessage(input: GeminiAnalysisInput): Promise<GeminiAnalysisResult> {
+    if (!this.client) {
+      throw new AppError(503, "AI_PROVIDER_ERROR", "Gemini service is not configured");
+    }
+    const prompt = buildPrompt("ANALYSIS", input);
+
+    const response = await this.withRetry(
+      "analyzeMessage",
+      {
+        model: env.GEMINI_MODEL,
+        promptLength: prompt.length,
+        recentMessagesCount: input.recentMessages?.length ?? 0,
+        retrievedEvidenceCount: input.retrievedEvidence?.length ?? 0,
+      },
+      async () => {
+      return this.client!.models.generateContent({
+        model: env.GEMINI_MODEL,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+        },
+      });
+      },
+    );
+
+    const text = (response.text ?? "").trim();
+    const jsonText = sanitizeJsonText(this.extractJson(text));
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (error) {
+      logger.error(
+        {
+          model: env.GEMINI_MODEL,
+          promptLength: prompt.length,
+          recentMessagesCount: input.recentMessages?.length ?? 0,
+          retrievedEvidenceCount: input.retrievedEvidence?.length ?? 0,
+          errorMessage: error instanceof Error ? error.message : String(error),
+          rawTextPreview: text.slice(0, 500),
+        },
+        "Gemini returned non-JSON response",
+      );
+      throw new AppError(502, "AI_PROVIDER_ERROR", "Gemini returned invalid JSON");
+    }
+
+    const riskLevel = normalizeRiskLevel(parsed.riskLevel ?? "MEDIUM");
+    const riskScore = clampRiskScore(parsed.riskScore);
+    const summary = parsed.summary?.trim() || "Cần thêm dữ liệu để đưa ra kết luận rõ ràng.";
+    const recommendations = normalizeStringArray(parsed.recommendations);
+    const followUpQuestions = normalizeStringArray(parsed.followUpQuestions);
+    const evidence = normalizeEvidence(parsed.evidence);
+
+    return normalizeLowRiskResult({
+      summary,
+      riskLevel,
+      riskScore,
+      confidenceNote: parsed.confidenceNote?.trim() || "Kết quả được sinh từ Gemini API dựa trên prompt có cấu trúc.",
+      suspiciousSigns: normalizeStringArray(parsed.suspiciousSigns),
+      evidence,
+      recommendations,
+      followUpQuestions,
+      activeTopic: parsed.activeTopic ?? null,
+      assistantContent: [summary, ...recommendations, ...followUpQuestions.slice(0, 1)].join(" ").trim(),
+    });
+  }
+}

@@ -1,0 +1,329 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { prisma } from "../../config/prisma.js";
+
+type RiskLevel = "LOW" | "MEDIUM" | "HIGH";
+type AnalysisMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT";
+
+export type RetrievedChunk = {
+  id: string;
+  content: string;
+  chunkIndex: number;
+  metadata: unknown;
+  document: {
+    id: string;
+    title: string;
+    category: string;
+    sourceType: string;
+    sourceName: string | null;
+    sourceUrl: string | null;
+    trustScore: number;
+    publishedAt: Date | null;
+    language: string;
+  };
+};
+
+type MessageDbClient = PrismaClient | Prisma.TransactionClient;
+
+export class MessageRepository {
+  async findConversationForUser(conversationId: string, userId: string) {
+    return prisma.conversation.findFirst({
+      where: {
+        id: conversationId,
+        userId,
+        deletedAt: null,
+      },
+    });
+  }
+
+  async findRecentMessages(conversationId: string, take: number) {
+    const messages = await prisma.message.findMany({
+      where: { conversationId },
+      orderBy: { messageOrder: "desc" },
+      take,
+      include: {
+        assistantAnalyses: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+        },
+      },
+    });
+
+    return messages.reverse();
+  }
+
+  async findLatestAnalysis(conversationId: string) {
+    return prisma.analysisResult.findFirst({
+      where: { conversationId },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  async getNextMessageOrder(conversationId: string) {
+    const lastMessage = await prisma.message.findFirst({
+      where: { conversationId },
+      orderBy: { messageOrder: "desc" },
+    });
+
+    return (lastMessage?.messageOrder ?? 0) + 1;
+  }
+
+  async createUserMessage(params: {
+    conversationId: string;
+    content: string;
+    attachments: object[];
+    messageOrder: number;
+  }) {
+    return prisma.message.create({
+      data: {
+        conversationId: params.conversationId,
+        senderType: "USER",
+        content: params.content,
+        messageOrder: params.messageOrder,
+        inputType: "TEXT",
+        attachments: params.attachments,
+      },
+    });
+  }
+
+  async createAssistantMessage(
+    params: {
+    conversationId: string;
+    content: string;
+    messageOrder: number;
+    },
+    db: MessageDbClient = prisma,
+  ) {
+    return db.message.create({
+      data: {
+        conversationId: params.conversationId,
+        senderType: "ASSISTANT",
+        content: params.content,
+        messageOrder: params.messageOrder,
+        inputType: "TEXT",
+      },
+    });
+  }
+
+  async createAnalysisResult(
+    params: {
+    conversationId: string;
+    userMessageId: string;
+    assistantMessageId: string;
+    mode: AnalysisMode;
+    riskLevel: RiskLevel;
+    riskScore: number;
+    confidenceNote: string | null;
+    summary: string;
+    suspiciousSigns: string[];
+    evidence: object[];
+    recommendations: string[];
+    followUpQuestions: string[];
+    providerName: string;
+    modelName: string;
+    retrievalCount: number;
+    latencyMs: number;
+    },
+    db: MessageDbClient = prisma,
+  ) {
+    return db.analysisResult.create({
+      data: {
+        conversationId: params.conversationId,
+        userMessageId: params.userMessageId,
+        assistantMessageId: params.assistantMessageId,
+        mode: params.mode,
+        riskLevel: params.riskLevel,
+        riskScore: params.riskScore,
+        confidenceNote: params.confidenceNote,
+        summary: params.summary,
+        suspiciousSigns: params.suspiciousSigns,
+        evidence: params.evidence,
+        recommendations: params.recommendations,
+        followUpQuestions: params.followUpQuestions,
+        providerName: params.providerName,
+        modelName: params.modelName,
+        retrievalCount: params.retrievalCount,
+        latencyMs: params.latencyMs,
+      },
+    });
+  }
+
+  async updateConversationSnapshot(
+    params: {
+    conversationId: string;
+    summary: string;
+    activeTopic: string | null;
+    riskLevel: RiskLevel;
+    riskScore: number;
+    },
+    db: MessageDbClient = prisma,
+  ) {
+    return db.conversation.update({
+      where: { id: params.conversationId },
+      data: {
+        summary: params.summary,
+        activeTopic: params.activeTopic,
+        lastRiskLevel: params.riskLevel,
+        lastRiskScore: params.riskScore,
+        lastMessageAt: new Date(),
+      },
+    });
+  }
+
+  async findMessagesByConversation(
+    conversationId: string,
+    params: {
+      cursor?: string;
+      limit: number;
+    },
+  ) {
+    const take = params.limit + 1;
+    return prisma.message.findMany({
+      where: { conversationId },
+      orderBy: { messageOrder: "asc" },
+      ...(params.cursor
+        ? {
+            cursor: { id: params.cursor },
+            skip: 1,
+          }
+        : {}),
+      take,
+      include: {
+        assistantAnalyses: true,
+      },
+    });
+  }
+
+  async searchKnowledgeChunks(terms: string[], take: number) {
+    const uniqueTerms = Array.from(new Set(terms.map((term) => term.trim()).filter((term) => term.length >= 3))).slice(0, 8);
+
+    if (uniqueTerms.length === 0) {
+      return [] as RetrievedChunk[];
+    }
+
+    const chunks = await prisma.knowledgeChunk.findMany({
+      where: {
+        document: {
+          status: "ACTIVE",
+          language: "vi",
+        },
+        OR: uniqueTerms.map((term) => ({
+          content: {
+            contains: term,
+          },
+        })),
+      },
+      include: {
+        document: true,
+      },
+      take: Math.max(take * 3, 10),
+    });
+
+    return chunks
+      .map((chunk) => ({
+        id: chunk.id,
+        content: chunk.content,
+        chunkIndex: chunk.chunkIndex,
+        metadata: chunk.metadata,
+        document: {
+          id: chunk.document.id,
+          title: chunk.document.title,
+          category: chunk.document.category,
+          sourceType: chunk.document.sourceType,
+          sourceName: chunk.document.sourceName,
+          sourceUrl: chunk.document.sourceUrl,
+          trustScore: Number(chunk.document.trustScore),
+          publishedAt: chunk.document.publishedAt,
+          language: chunk.document.language,
+        },
+      }))
+      .sort((left, right) => right.document.trustScore - left.document.trustScore)
+      .slice(0, take);
+  }
+
+  async createRetrievalLog(params: {
+    conversationId: string;
+    messageId: string;
+    queryText: string;
+    topK: number;
+    filters: Prisma.InputJsonValue;
+    results: Prisma.InputJsonValue;
+  }) {
+    return prisma.retrievalLog.create({
+      data: {
+        conversationId: params.conversationId,
+        messageId: params.messageId,
+        queryText: params.queryText,
+        topK: params.topK,
+        filters: params.filters,
+        results: params.results,
+      },
+    });
+  }
+
+  async persistAnalysisBundle(params: {
+    conversationId: string;
+    userMessageId: string;
+    assistantContent: string;
+    assistantMessageOrder: number;
+    mode: AnalysisMode;
+    riskLevel: RiskLevel;
+    riskScore: number;
+    confidenceNote: string | null;
+    summary: string;
+    suspiciousSigns: string[];
+    evidence: object[];
+    recommendations: string[];
+    followUpQuestions: string[];
+    providerName: string;
+    modelName: string;
+    retrievalCount: number;
+    latencyMs: number;
+    activeTopic: string | null;
+  }) {
+    return prisma.$transaction(async (tx) => {
+      const assistantMessage = await this.createAssistantMessage(
+        {
+          conversationId: params.conversationId,
+          content: params.assistantContent,
+          messageOrder: params.assistantMessageOrder,
+        },
+        tx,
+      );
+
+      const analysisResult = await this.createAnalysisResult(
+        {
+          conversationId: params.conversationId,
+          userMessageId: params.userMessageId,
+          assistantMessageId: assistantMessage.id,
+          mode: params.mode,
+          riskLevel: params.riskLevel,
+          riskScore: params.riskScore,
+          confidenceNote: params.confidenceNote,
+          summary: params.summary,
+          suspiciousSigns: params.suspiciousSigns,
+          evidence: params.evidence,
+          recommendations: params.recommendations,
+          followUpQuestions: params.followUpQuestions,
+          providerName: params.providerName,
+          modelName: params.modelName,
+          retrievalCount: params.retrievalCount,
+          latencyMs: params.latencyMs,
+        },
+        tx,
+      );
+
+      await this.updateConversationSnapshot(
+        {
+          conversationId: params.conversationId,
+          summary: params.summary,
+          activeTopic: params.activeTopic,
+          riskLevel: params.riskLevel,
+          riskScore: params.riskScore,
+        },
+        tx,
+      );
+
+      return { assistantMessage, analysisResult };
+    });
+  }
+}
