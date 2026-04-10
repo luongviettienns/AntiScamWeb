@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "benchmark": "tsx scripts/run-benchmark.mjs",
     "db:bootstrap": "node scripts/bootstrap-db.mjs",
+    "reindex:vectors": "tsx scripts/reindex-knowledge-vectors.ts",
     "prisma:generate": "prisma generate --schema prisma/schema.prisma",
     "prisma:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "test": "tsx --test src/**/*.test.ts --exclude src/**/*.integration.test.ts",

@@ -1,4 +1,6 @@
+import { logger } from "../../config/logger.js";
 import { AppError } from "../../utils/app-error.js";
+import { VectorStoreService } from "../../services/vector-store.service.js";
 import { KnowledgeRepository } from "./knowledge.repository.js";
 
 function chunkContent(content: string) {
@@ -33,6 +35,7 @@ function buildTrustMetadata(payload: {
     trustScore: payload.trustScore,
     verificationStatus: payload.verificationStatus ?? "UNVERIFIED",
     editorNote: payload.editorNote ?? null,
+    embeddingVersion: "internal-bow-v1",
   };
 }
 
@@ -55,7 +58,53 @@ function mapDocumentSummary(
 }
 
 export class KnowledgeService {
-  constructor(private readonly repository: KnowledgeRepository) {}
+  constructor(
+    private readonly repository: KnowledgeRepository,
+    private readonly vectorStore = new VectorStoreService(),
+  ) {}
+
+  private async syncVectorIndex(documentId: string) {
+    const chunks = await this.repository.listChunksByDocumentId(documentId);
+    if (chunks.length === 0) {
+      return { indexed: 0, vectorStore: false };
+    }
+
+    const mappedChunks = chunks.map((chunk) => ({
+      id: chunk.id,
+      content: chunk.content,
+      chunkIndex: chunk.chunkIndex,
+      metadata: chunk.metadata,
+      document: {
+        id: chunk.document.id,
+        title: chunk.document.title,
+        category: chunk.document.category,
+        sourceType: chunk.document.sourceType,
+        sourceName: chunk.document.sourceName,
+        sourceUrl: chunk.document.sourceUrl,
+        trustScore: Number(chunk.document.trustScore),
+        publishedAt: chunk.document.publishedAt,
+        language: chunk.document.language,
+      },
+    }));
+
+    const ensured = await this.vectorStore.ensureCollection().catch((error) => {
+      logger.warn({ errorMessage: error instanceof Error ? error.message : String(error), documentId }, "Vector collection ensure failed");
+      return false;
+    });
+
+    const indexed = ensured
+      ? await this.vectorStore.upsertKnowledgeChunks(mappedChunks).catch((error) => {
+          logger.warn({ errorMessage: error instanceof Error ? error.message : String(error), documentId }, "Vector upsert failed");
+          return false;
+        })
+      : false;
+
+    if (indexed) {
+      await this.repository.updateChunkVectorRefs(mappedChunks.map((chunk) => ({ id: chunk.id, vectorRef: chunk.id })));
+    }
+
+    return { indexed: mappedChunks.length, vectorStore: indexed };
+  }
 
   async create(payload: {
     title: string;
@@ -93,6 +142,7 @@ export class KnowledgeService {
         editorNote: payload.editorNote,
       }),
     );
+    await this.syncVectorIndex(document.id);
 
     return mapDocumentSummary(document, chunks.length);
   }
@@ -230,6 +280,8 @@ export class KnowledgeService {
       throw new AppError(404, "NOT_FOUND", "Knowledge document not found");
     }
 
+    await this.syncVectorIndex(updated.id);
+
     return {
       id: document.id,
       title: document.title,
@@ -275,11 +327,13 @@ export class KnowledgeService {
           (((document.chunks[0]?.metadata as Record<string, unknown> | undefined)?.editorNote as string | null | undefined) ?? null),
       }),
     );
+    const vectorSync = await this.syncVectorIndex(id);
 
     return {
       id,
       chunkCount: savedChunks.length,
       reindexed: true,
+      vectorIndexed: vectorSync.vectorStore,
     };
   }
 }

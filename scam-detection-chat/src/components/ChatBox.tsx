@@ -26,7 +26,17 @@ const dedupeConsecutiveMessages = (items: any[]) => {
   });
 };
 
-const ChatBox = ({ activeView = 'chat', conversationIdOverride = null as number | null, isGuest = false }) => {
+const ChatBox = ({
+  activeView = 'chat',
+  conversationIdOverride = null as number | null,
+  isGuest = false,
+  onConversationCreated,
+}: {
+  activeView?: string;
+  conversationIdOverride?: number | null;
+  isGuest?: boolean;
+  onConversationCreated?: (conversationId: number | string) => void;
+}) => {
   const [conversationId, setConversationId] = useState<number | null>(conversationIdOverride);
   const [selectedMode, setSelectedMode] = useState('auto');
   const [messages, setMessages] = useState<any[]>([
@@ -103,17 +113,19 @@ const ChatBox = ({ activeView = 'chat', conversationIdOverride = null as number 
             message.analysis.riskLevel === 'HIGH' ? 'scam'
               : message.analysis.riskLevel === 'MEDIUM' ? 'suspicious'
               : 'safe',
-          confidence: message.analysis.riskScore,
+          riskScore: message.analysis.riskScore,
+          analysisConfidence: message.analysis.analysisConfidence,
           summary: message.analysis.summary,
           confidenceNote: message.analysis.confidenceNote,
           recommendations: message.analysis.recommendations || [],
           suspiciousSigns: message.analysis.suspiciousSigns || [],
           sources: message.usage?.grounding?.sources || [],
           reason:
-            message.analysis.confidenceNote ||
-            (message.analysis.riskLevel === 'HIGH' ? 'Phản hồi được đánh giá có rủi ro cao.'
-              : message.analysis.riskLevel === 'MEDIUM' ? 'Phản hồi được đánh giá có dấu hiệu đáng ngờ.'
-              : 'Phản hồi hiện tại chưa thấy dấu hiệu nguy hiểm rõ ràng.'),
+            message.analysis.confidenceNote
+              ? `Căn cứ phân tích: ${message.analysis.confidenceNote}`
+              : (message.analysis.riskLevel === 'HIGH' ? 'Căn cứ phân tích cho thấy rủi ro cao.'
+                : message.analysis.riskLevel === 'MEDIUM' ? 'Căn cứ phân tích cho thấy có dấu hiệu đáng ngờ.'
+                : 'Căn cứ hiện tại chưa cho thấy dấu hiệu nguy hiểm rõ ràng.'),
         }
       : undefined,
   });
@@ -140,13 +152,14 @@ const ChatBox = ({ activeView = 'chat', conversationIdOverride = null as number 
             status:
               preview.analysis.riskLevel === 'HIGH' ? 'scam'
                 : preview.analysis.riskLevel === 'MEDIUM' ? 'suspicious' : 'safe',
-            confidence: preview.analysis.riskScore,
+            riskScore: preview.analysis.riskScore,
+            analysisConfidence: preview.analysis.analysisConfidence,
             summary: preview.analysis.summary,
             confidenceNote: preview.analysis.confidenceNote,
             recommendations: preview.analysis.recommendations || [],
             suspiciousSigns: preview.analysis.suspiciousSigns || [],
             sources: preview.usage?.grounding?.sources || [],
-            reason: preview.analysis.confidenceNote,
+            reason: preview.analysis.confidenceNote ? `Căn cứ phân tích: ${preview.analysis.confidenceNote}` : undefined,
           },
           grounding: preview.usage?.grounding,
         };
@@ -161,6 +174,7 @@ const ChatBox = ({ activeView = 'chat', conversationIdOverride = null as number 
         const conversation = await createConversation('Hội thoại mới');
         activeConversationId = conversation.id;
         setConversationId(conversation.id);
+        onConversationCreated?.(conversation.id);
       }
 
       if (activeConversationId === null) throw new Error("Could not initialize conversation");

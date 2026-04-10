@@ -14,6 +14,7 @@ import { createRateLimitMiddleware } from "./middleware/rate-limit.middleware.js
 import { metricsRouter } from "./modules/metrics/metrics.routes.js";
 import { retrievalRouter } from "./modules/retrieval/retrieval.routes.js";
 import { scamReportRouter } from "./modules/scam-reports/scam-report.routes.js";
+import { settingsRouter } from "./modules/settings/settings.routes.js";
 import { sendSuccess } from "./utils/api-response.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 
@@ -27,6 +28,7 @@ type AppServices = {
   metricsRouter?: express.Router;
   retrievalRouter?: express.Router;
   scamReportRouter?: express.Router;
+  settingsRouter?: express.Router;
 };
 
 export function createApp(services: AppServices = {}) {
@@ -73,6 +75,7 @@ export function createApp(services: AppServices = {}) {
   app.use("/api/metrics", services.metricsRouter ?? metricsRouter);
   app.use("/api/retrieval", services.retrievalRouter ?? retrievalRouter);
   app.use("/api/scam-reports", services.scamReportRouter ?? scamReportRouter);
+  app.use("/api/admin/settings", services.settingsRouter ?? settingsRouter);
   app.use(errorMiddleware);
 
   return app;

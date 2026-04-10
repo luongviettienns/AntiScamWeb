@@ -1,5 +1,5 @@
 import type { RetrievedChunk } from "../messages/message.repository.js";
-import type { ChatRequestMode, RetrievalSnapshot } from "../analysis/analysis.types.js";
+import type { ChatRequestMode, RetrievalMethod, RetrievalSnapshot } from "../analysis/analysis.types.js";
 
 export type RetrievalInput = {
   content: string;
@@ -17,7 +17,7 @@ export type RetrievalLogWriter = (entry: {
 }) => Promise<void> | void;
 
 export interface RetrievalStrategy {
-  readonly name: string;
+  readonly name: RetrievalMethod;
   retrieve(input: RetrievalInput): Promise<RetrievalSnapshot>;
 }
 
@@ -97,7 +97,7 @@ export function computeTrustBreakdown(
   };
 }
 
-export function toRetrievedEvidence(chunks: RetrievedChunk[]) {
+export function toRetrievedEvidence(chunks: RetrievedChunk[], retrievalMethod: RetrievalMethod = "lexical") {
   return chunks.map((chunk) => {
     const trust = computeTrustBreakdown(chunk, [], null);
     return {
@@ -109,6 +109,11 @@ export function toRetrievedEvidence(chunks: RetrievedChunk[]) {
       finalTrustScore: trust.finalTrustScore,
       trustReasons: trust.trustReasons,
       excerpt: chunk.content.slice(0, 220),
+      retrievalMethod,
+      lexicalScore: null,
+      semanticScore: null,
+      rerankScore: trust.finalTrustScore,
+      matchedTerms: [],
     };
   });
 }
@@ -141,6 +146,8 @@ export function toSearchResultItems(
         contextFitScore: trust.contextFitScore,
         finalTrustScore: trust.finalTrustScore,
         trustReasons: trust.trustReasons,
+        retrievalMethod: "lexical" as RetrievalMethod,
+        matchedTerms: searchTerms,
       };
     })
     .sort((left, right) => right.finalScore - left.finalScore)

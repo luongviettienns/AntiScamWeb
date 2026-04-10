@@ -127,6 +127,7 @@ export class ApprovedPhoneKnowledgeService {
       normalizedPhone: approvedPhone.normalizedPhone,
       approvedReportCount,
       latestReportId: approvedPhone.latestReportId,
+      embeddingVersion: "internal-bow-v1",
     };
 
     let knowledgeDocumentId = approvedPhone.knowledgeDocumentId;

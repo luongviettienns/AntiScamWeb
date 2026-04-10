@@ -29,6 +29,8 @@ export type GroundingMetadata = {
   sources: GroundingSource[];
 };
 
+export type RetrievalMethod = "lexical" | "semantic" | "hybrid" | "exact";
+
 export type RetrievedEvidenceItem = {
   title: string;
   category: string;
@@ -38,6 +40,11 @@ export type RetrievedEvidenceItem = {
   finalTrustScore?: number | null;
   trustReasons?: string[];
   excerpt: string;
+  retrievalMethod?: RetrievalMethod;
+  lexicalScore?: number | null;
+  semanticScore?: number | null;
+  rerankScore?: number | null;
+  matchedTerms?: string[];
 };
 
 export type ContextSnapshot = {
@@ -55,6 +62,7 @@ export type RetrievalSnapshot = {
   queryText: string;
   topK: number;
   cacheHit: boolean;
+  strategy?: RetrievalMethod;
 };
 
 export type PromptProfile = {
@@ -73,6 +81,11 @@ export type TrustAssessment = {
   evidenceStrength: "weak" | "moderate" | "strong";
   analysisTrustScore: number;
   trustExplanation: string;
+};
+
+export type AnalysisExplanation = {
+  userExplanation: string;
+  internalExplanation: string;
 };
 
 export type GeminiFallbackReason =

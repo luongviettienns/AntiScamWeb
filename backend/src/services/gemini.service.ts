@@ -222,9 +222,12 @@ function buildAnalysisPrompt(input: GeminiAnalysisInput) {
     responseDepthInstruction,
     "Không được bịa nguồn, không được tạo evidence giả. Chỉ đưa vào mảng evidence những mục thật sự đã được cung cấp.",
     "Nếu đây chỉ là hội thoại bình thường hoặc không có dấu hiệu đáng ngờ rõ ràng, phải đặt riskLevel=LOW.",
+    "confidenceNote phải là câu giải thích ngắn về căn cứ phân tích hoặc mức chắc chắn theo ngôn ngữ định tính.",
+    "Không dùng phần trăm, không ghi kiểu 'độ tin cậy 98%' hoặc 'chắc chắn 80%'.",
+    "Ví dụ tốt cho confidenceNote: 'Có căn cứ mạnh từ khuyến cáo bảo mật ngân hàng và mẫu lừa đảo phổ biến.' hoặc 'Dấu hiệu hiện còn hạn chế nên cần xác minh thêm nguồn và ngữ cảnh.'",
     "Khi riskLevel=LOW và nội dung chỉ là chat thông thường:",
     "- riskScore trong khoảng 0-10",
-    "- confidenceNote thể hiện độ chắc chắn cao, ví dụ >=70% theo ngôn ngữ tự nhiên",
+    "- confidenceNote nên nói đây là hội thoại thông thường và chưa có đủ dấu hiệu rủi ro",
     '- suspiciousSigns phải là []',
     '- evidence phải là []',
     "- summary phải tự nhiên, không mang giọng cảnh báo",
@@ -282,9 +285,9 @@ function normalizeLowRiskResult(result: GeminiAnalysisResult) {
     ...result,
     summary,
     riskScore: Math.min(clampRiskScore(result.riskScore), 10),
-    confidenceNote:
-      result.confidenceNote?.trim() ||
-      "Mức độ chắc chắn khá cao rằng đây là hội thoại thông thường hoặc chưa có dấu hiệu lừa đảo rõ ràng.",
+      confidenceNote:
+        result.confidenceNote?.trim() ||
+        "Nội dung hiện giống hội thoại thông thường và chưa có đủ dấu hiệu cho thấy rủi ro lừa đảo rõ ràng.",
     suspiciousSigns: [],
     evidence: [],
     assistantContent,
@@ -502,7 +505,7 @@ export class GeminiService {
       summary,
       riskLevel,
       riskScore,
-      confidenceNote: parsed.confidenceNote?.trim() || "Kết quả được sinh từ Gemini API dựa trên prompt có cấu trúc.",
+      confidenceNote: parsed.confidenceNote?.trim() || "Kết luận được rút ra từ nội dung người dùng và các căn cứ truy hồi hiện có.",
       suspiciousSigns: normalizeStringArray(parsed.suspiciousSigns),
       evidence,
       recommendations,
@@ -583,7 +586,7 @@ export class GeminiService {
       riskScore,
       confidenceNote:
         parsed.confidenceNote?.trim() ||
-        "Kết quả được sinh từ Gemini API với Google Search grounding để tăng khả năng kiểm chứng nguồn.",
+        "Kết luận được củng cố thêm bằng các nguồn web đã được grounding và đối chiếu.",
       suspiciousSigns: normalizeStringArray(parsed.suspiciousSigns),
       evidence: mergedEvidence,
       recommendations,

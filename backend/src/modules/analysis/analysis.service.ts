@@ -7,6 +7,7 @@ import { SerperGroundingProvider } from "../../services/grounding/serper-groundi
 import { createEmptyGroundingMetadata } from "../../services/grounding/grounding-utils.js";
 import { analyzeMessageContent, isLikelySmallTalk, type AnalysisOutput } from "../messages/message.analysis.js";
 import type {
+  AnalysisExplanation,
   ChatRequestMode,
   GeminiFallbackReason,
   ContextSnapshot,
@@ -43,6 +44,7 @@ function createLowRiskChatAnalysis(
     summary,
     riskLevel: "LOW",
     riskScore: 4,
+    analysisConfidence: 0.92,
     confidenceNote: "Mức độ chắc chắn cao rằng đây là trao đổi thông thường, chưa cần bật cảnh báo rủi ro.",
     suspiciousSigns: [],
     evidence: [],
@@ -64,7 +66,7 @@ function assessTrust(retrieval: RetrievalSnapshot): TrustAssessment {
     return {
       evidenceStrength: "strong",
       analysisTrustScore: Number(averageTrust.toFixed(2)),
-      trustExplanation: "Evidence trust is high, so the analysis can give clearer safety guidance.",
+      trustExplanation: "Nguồn tham chiếu đủ mạnh để đưa ra khuyến nghị rõ ràng hơn.",
     };
   }
 
@@ -72,19 +74,65 @@ function assessTrust(retrieval: RetrievalSnapshot): TrustAssessment {
     return {
       evidenceStrength: "moderate",
       analysisTrustScore: Number(averageTrust.toFixed(2)),
-      trustExplanation: "Evidence trust is moderate, so the analysis should stay balanced and ask for confirmation when needed.",
+      trustExplanation: "Nguồn tham chiếu ở mức trung bình, nên vẫn cần giữ kết luận cân bằng và thận trọng.",
     };
   }
 
   return {
     evidenceStrength: "weak",
     analysisTrustScore: Number(averageTrust.toFixed(2)),
-    trustExplanation: "Evidence trust is limited, so the analysis should avoid strong conclusions and ask follow-up questions.",
+    trustExplanation: "Nguồn tham chiếu còn hạn chế, nên cần tránh kết luận quá mạnh và ưu tiên xác minh thêm.",
   };
 }
 
 function isGroundedAnalysisResult(value: unknown): value is GeminiGroundedAnalysisResult {
   return typeof value === "object" && value !== null && "grounding" in value;
+}
+
+function createAnalysisExplanation(params: {
+  analysis: AnalysisOutput;
+  trustAssessment: TrustAssessment;
+  fallbackReason: GeminiFallbackReason;
+  usedGrounding: boolean;
+  effectiveMode: ChatRequestMode;
+  providerName: string;
+}): AnalysisExplanation {
+  const userParts: string[] = [];
+  const internalParts: string[] = [];
+
+  if (params.analysis.confidenceNote?.trim()) {
+    userParts.push(params.analysis.confidenceNote.trim());
+  }
+
+  userParts.push(params.trustAssessment.trustExplanation);
+
+  if (params.usedGrounding) {
+    userParts.push("Kết luận này đã được đối chiếu thêm với các nguồn tham chiếu bên ngoài.");
+  }
+
+  if (params.fallbackReason) {
+    if (params.fallbackReason === "provider_timeout" || params.fallbackReason === "provider_unavailable") {
+      userParts.push("Hệ thống đang ưu tiên cách đánh giá thận trọng hơn vì chưa có đủ căn cứ từ lớp phân tích nâng cao.");
+    } else if (params.fallbackReason === "invalid_json") {
+      userParts.push("Hệ thống đã dùng kết quả dự phòng an toàn hơn do phản hồi phân tích chưa đạt định dạng mong muốn.");
+    } else {
+      userParts.push("Hệ thống đang dùng kết quả dự phòng an toàn hơn để tránh đưa ra kết luận quá mức.");
+    }
+  }
+
+  internalParts.push(`provider=${params.providerName}`);
+  internalParts.push(`mode=${params.effectiveMode}`);
+  internalParts.push(`evidenceStrength=${params.trustAssessment.evidenceStrength}`);
+  internalParts.push(`analysisTrustScore=${params.trustAssessment.analysisTrustScore}`);
+  internalParts.push(`usedGrounding=${params.usedGrounding}`);
+  if (params.fallbackReason) {
+    internalParts.push(`fallbackReason=${params.fallbackReason}`);
+  }
+
+  return {
+    userExplanation: Array.from(new Set(userParts.filter(Boolean))).join(" "),
+    internalExplanation: internalParts.join(" | "),
+  };
 }
 
 export class AnalysisService {
@@ -259,12 +307,7 @@ export class AnalysisService {
       }));
     }
 
-    if (analysis.confidenceNote && params.context.latestAnalysisSummary && params.mode === "rag_context") {
-      analysis.confidenceNote = `${analysis.confidenceNote} Đã tham chiếu thêm ngữ cảnh hội thoại gần nhất để giữ mạch trả lời nhất quán.`;
-    }
-
     if (trustAssessment.evidenceStrength === "weak") {
-      analysis.confidenceNote = `${analysis.confidenceNote} ${trustAssessment.trustExplanation}`;
       analysis.recommendations = Array.from(
         new Set([
           ...analysis.recommendations,
@@ -279,9 +322,42 @@ export class AnalysisService {
           ]),
         ).slice(0, 2);
       }
-    } else if (trustAssessment.evidenceStrength === "strong" && analysis.riskLevel !== "LOW") {
-      analysis.confidenceNote = `${analysis.confidenceNote} ${trustAssessment.trustExplanation}`;
     }
+
+    analysis.analysisConfidence = trustAssessment.analysisTrustScore;
+    const explanation = createAnalysisExplanation({
+      analysis,
+      trustAssessment,
+      fallbackReason,
+      usedGrounding: grounding.used,
+      effectiveMode,
+      providerName,
+    });
+    analysis.userExplanation = explanation.userExplanation;
+    analysis.internalExplanation = explanation.internalExplanation;
+    analysis.confidenceNote = explanation.userExplanation;
+
+    const totalLatencyMs = Date.now() - startedAt;
+    logger.info(
+      {
+        conversationId: params.conversationId ?? null,
+        mode: params.mode,
+        effectiveMode,
+        providerName,
+        modelName,
+        riskLevel: analysis.riskLevel,
+        riskScore: analysis.riskScore,
+        analysisConfidence: analysis.analysisConfidence,
+        evidenceStrength: trustAssessment.evidenceStrength,
+        retrievalCount: params.retrieval.retrievedEvidence.length,
+        retrievalStrategy: params.retrieval.strategy ?? null,
+        fallbackReason,
+        usedGrounding: grounding.used,
+        groundingSourceCount: grounding.sources.length,
+        latencyMs: totalLatencyMs,
+      },
+      "Analysis completed",
+    );
 
     return {
       analysis,
@@ -292,7 +368,7 @@ export class AnalysisService {
       fallbackReason,
       modelName,
       providerName,
-      latencyMs: Date.now() - startedAt,
+      latencyMs: totalLatencyMs,
     };
   }
 
@@ -324,7 +400,10 @@ export class AnalysisService {
         summary: result.analysis.summary,
         riskLevel: result.analysis.riskLevel,
         riskScore: result.analysis.riskScore,
+        analysisConfidence: result.analysis.analysisConfidence ?? result.trustAssessment.analysisTrustScore,
         confidenceNote: result.analysis.confidenceNote,
+        userExplanation: result.analysis.userExplanation ?? result.analysis.confidenceNote,
+        internalExplanation: result.analysis.internalExplanation ?? null,
         trustAssessment: result.trustAssessment,
         fallbackReason: result.fallbackReason,
         suspiciousSigns: result.analysis.suspiciousSigns,

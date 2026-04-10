@@ -1,14 +1,29 @@
 import { env } from "../../config/env.js";
+import { logger } from "../../config/logger.js";
 import { MessageRepository } from "../messages/message.repository.js";
 import type { ChatRequestMode, RetrievalSnapshot } from "./analysis.types.js";
 import { LexicalRetrievalStrategy } from "../retrieval/lexical-retrieval.strategy.js";
+import { SemanticRetrievalStrategy } from "../retrieval/semantic-retrieval.strategy.js";
+import { HybridRetrievalStrategy } from "../retrieval/hybrid-retrieval.strategy.js";
 import type { RetrievalStrategy } from "../retrieval/retrieval-strategy.js";
 
 export class PromptService {
   private readonly strategy: RetrievalStrategy;
 
   constructor(private readonly repository: MessageRepository) {
-    this.strategy = new LexicalRetrievalStrategy(repository);
+    this.strategy = this.createStrategy(repository);
+  }
+
+  private createStrategy(repository: MessageRepository): RetrievalStrategy {
+    if (env.RETRIEVAL_STRATEGY === "semantic") {
+      return new SemanticRetrievalStrategy(repository);
+    }
+
+    if (env.RETRIEVAL_STRATEGY === "hybrid") {
+      return new HybridRetrievalStrategy(repository);
+    }
+
+    return new LexicalRetrievalStrategy(repository);
   }
 
   async prepareRetrieval(params: {
@@ -19,12 +34,36 @@ export class PromptService {
     conversationSummary?: string | null;
     activeTopic?: string | null;
   }): Promise<RetrievalSnapshot> {
+    const startedAt = Date.now();
     const snapshot = await this.strategy.retrieve({
       content: params.content,
       mode: params.mode,
       conversationSummary: params.conversationSummary,
       activeTopic: params.activeTopic,
     });
+
+    logger.info(
+      {
+        conversationId: params.conversationId,
+        messageId: params.messageId,
+        mode: params.mode,
+        retrievalStrategy: snapshot.strategy ?? this.strategy.name,
+        retrievalLatencyMs: Date.now() - startedAt,
+        searchTerms: snapshot.searchTerms,
+        retrievedCount: snapshot.retrievedEvidence.length,
+        topEvidence: snapshot.retrievedEvidence.slice(0, 3).map((item, index) => ({
+          rank: index + 1,
+          title: item.title,
+          category: item.category,
+          retrievalMethod: item.retrievalMethod,
+          lexicalScore: item.lexicalScore,
+          semanticScore: item.semanticScore,
+          rerankScore: item.rerankScore,
+          finalTrustScore: item.finalTrustScore,
+        })),
+      },
+      "Prompt retrieval prepared",
+    );
 
     if (env.ENABLE_RETRIEVAL_LOGS && snapshot.retrievedChunks.length > 0) {
       void this.repository.createRetrievalLog({
@@ -36,16 +75,21 @@ export class PromptService {
           mode: params.mode,
           language: "vi",
           terms: snapshot.searchTerms,
-          strategy: this.strategy.name,
+          strategy: snapshot.strategy ?? this.strategy.name,
           cacheHit: snapshot.cacheHit,
         },
-        results: snapshot.retrievedChunks.map((chunk) => ({
-          chunkId: chunk.id,
-          title: chunk.document.title,
-          category: chunk.document.category,
-          sourceUrl: chunk.document.sourceUrl,
-          trustScore: chunk.document.trustScore,
-          excerpt: chunk.content.slice(0, 180),
+        results: snapshot.retrievedEvidence.map((item, index) => ({
+          rank: index + 1,
+          title: item.title,
+          category: item.category,
+          sourceUrl: item.sourceUrl,
+          trustScore: item.trustScore,
+          finalTrustScore: item.finalTrustScore,
+          retrievalMethod: item.retrievalMethod,
+          lexicalScore: item.lexicalScore,
+          semanticScore: item.semanticScore,
+          rerankScore: item.rerankScore,
+          excerpt: item.excerpt.slice(0, 180),
         })),
       });
     }

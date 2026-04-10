@@ -19,7 +19,10 @@ function createPersistedAnalysisPayload(analysis: {
   summary: string;
   riskLevel: "LOW" | "MEDIUM" | "HIGH";
   riskScore: number;
+  analysisConfidence?: number;
   confidenceNote: string;
+  userExplanation?: string;
+  internalExplanation?: string;
   suspiciousSigns: string[];
   evidence: object[];
   recommendations: string[];
@@ -31,7 +34,7 @@ function createPersistedAnalysisPayload(analysis: {
 
   return {
     ...analysis,
-    confidenceNote: "",
+    confidenceNote: analysis.userExplanation ?? analysis.confidenceNote,
     suspiciousSigns: [],
     evidence: [],
     recommendations: [],
@@ -453,7 +456,10 @@ export class MessageService {
         mode: toAnalysisMode(effectiveMode),
         riskLevel: persistedAnalysis.riskLevel,
         riskScore: persistedAnalysis.riskScore,
+        analysisConfidence: persistedAnalysis.analysisConfidence ?? null,
         confidenceNote: persistedAnalysis.confidenceNote,
+        userExplanation: persistedAnalysis.userExplanation ?? persistedAnalysis.confidenceNote,
+        internalExplanation: persistedAnalysis.internalExplanation ?? null,
         summary: persistedAnalysis.summary,
         suspiciousSigns: persistedAnalysis.suspiciousSigns,
         evidence: persistedAnalysis.evidence,
@@ -479,6 +485,28 @@ export class MessageService {
         );
       }
 
+      logger.info(
+        {
+          conversationId,
+          userId,
+          userMessageId: userMessage.id,
+          assistantMessageId: persistResult.assistantMessage.id,
+          analysisId: persistResult.analysisResult.id,
+          requestedMode,
+          effectiveMode,
+          providerName,
+          retrievalCount,
+          riskLevel: analysis.riskLevel,
+          riskScore: analysis.riskScore,
+          analysisConfidence: analysis.analysisConfidence ?? analysisResult.trustAssessment.analysisTrustScore,
+          fallbackReason: analysisResult.fallbackReason,
+          retrievalStrategy: retrieval.strategy ?? null,
+          groundingUsed: grounding.used,
+          groundingSourceCount: grounding.sources.length,
+        },
+        "Message analysis persisted",
+      );
+
       return {
         messageId: userMessage.id,
         assistantMessageId: persistResult.assistantMessage.id,
@@ -487,7 +515,10 @@ export class MessageService {
           summary: analysis.summary,
           riskLevel: analysis.riskLevel,
           riskScore: analysis.riskScore,
+          analysisConfidence: analysis.analysisConfidence ?? analysisResult.trustAssessment.analysisTrustScore,
           confidenceNote: analysis.confidenceNote,
+          userExplanation: analysis.userExplanation ?? analysis.confidenceNote,
+          internalExplanation: analysis.internalExplanation ?? null,
           suspiciousSigns: analysis.suspiciousSigns,
           evidence: analysis.evidence,
           recommendations: analysis.recommendations,
@@ -547,24 +578,38 @@ export class MessageService {
         content: message.content,
         analysis:
           message.senderType === "ASSISTANT" && message.assistantAnalyses[0]
-            ? {
-                summary: message.assistantAnalyses[0].summary,
-                riskLevel: message.assistantAnalyses[0].riskLevel,
-                riskScore: message.assistantAnalyses[0].riskScore,
-                confidenceNote: message.assistantAnalyses[0].confidenceNote,
-                suspiciousSigns: Array.isArray(message.assistantAnalyses[0].suspiciousSigns)
-                  ? (message.assistantAnalyses[0].suspiciousSigns as string[])
-                  : [],
-                evidence: Array.isArray(message.assistantAnalyses[0].evidence)
-                  ? (message.assistantAnalyses[0].evidence as object[])
-                  : [],
-                recommendations: Array.isArray(message.assistantAnalyses[0].recommendations)
-                  ? (message.assistantAnalyses[0].recommendations as string[])
-                  : [],
-                followUpQuestions: Array.isArray(message.assistantAnalyses[0].followUpQuestions)
-                  ? (message.assistantAnalyses[0].followUpQuestions as string[])
-                  : [],
-              }
+              ? {
+                  summary: message.assistantAnalyses[0].summary,
+                  riskLevel: message.assistantAnalyses[0].riskLevel,
+                  riskScore: message.assistantAnalyses[0].riskScore,
+                  analysisConfidence:
+                    typeof message.assistantAnalyses[0].analysisConfidence === "number"
+                      ? message.assistantAnalyses[0].analysisConfidence
+                      : typeof message.assistantAnalyses[0].riskScore === "number"
+                        ? Number((Math.min(1, Math.max(0.35, message.assistantAnalyses[0].riskScore / 100)) * 100).toFixed(0)) / 100
+                        : 0.5,
+                  confidenceNote: message.assistantAnalyses[0].confidenceNote,
+                  userExplanation:
+                    typeof message.assistantAnalyses[0].userExplanation === "string"
+                      ? message.assistantAnalyses[0].userExplanation
+                      : message.assistantAnalyses[0].confidenceNote,
+                  internalExplanation:
+                    typeof message.assistantAnalyses[0].internalExplanation === "string"
+                      ? message.assistantAnalyses[0].internalExplanation
+                      : null,
+                  suspiciousSigns: Array.isArray(message.assistantAnalyses[0].suspiciousSigns)
+                    ? (message.assistantAnalyses[0].suspiciousSigns as string[])
+                    : [],
+                  evidence: Array.isArray(message.assistantAnalyses[0].evidence)
+                    ? (message.assistantAnalyses[0].evidence as object[])
+                    : [],
+                  recommendations: Array.isArray(message.assistantAnalyses[0].recommendations)
+                    ? (message.assistantAnalyses[0].recommendations as string[])
+                    : [],
+                  followUpQuestions: Array.isArray(message.assistantAnalyses[0].followUpQuestions)
+                    ? (message.assistantAnalyses[0].followUpQuestions as string[])
+                    : [],
+                }
             : undefined,
         usage:
           message.senderType === "ASSISTANT" && message.assistantAnalyses[0]

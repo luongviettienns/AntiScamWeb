@@ -6,6 +6,7 @@ type RetrievalControllerService = {
   search: (payload: {
     query: string;
     topK: number;
+    strategy?: "lexical" | "semantic" | "hybrid";
     filters?: {
       sourceTypes?: Array<"OFFICIAL" | "NEWS" | "COMMUNITY" | "INTERNAL" | "FAQ">;
       categories?: string[];

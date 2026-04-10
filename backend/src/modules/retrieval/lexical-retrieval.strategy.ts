@@ -61,6 +61,7 @@ export class LexicalRetrievalStrategy implements RetrievalStrategy {
         queryText: input.content,
         topK: 0,
         cacheHit: false,
+        strategy: this.name,
       };
     }
 
@@ -78,6 +79,7 @@ export class LexicalRetrievalStrategy implements RetrievalStrategy {
         queryText: input.content,
         topK: 0,
         cacheHit: false,
+        strategy: this.name,
       };
     }
 
@@ -103,6 +105,7 @@ export class LexicalRetrievalStrategy implements RetrievalStrategy {
       retrievedChunks,
       retrievedEvidence: retrievedChunks.map((chunk) => {
         const trust = computeTrustBreakdown(chunk, searchTerms, input.activeTopic);
+        const lexicalScore = scoreRetrievedChunk(chunk, searchTerms);
         return {
           title: chunk.document.title,
           category: chunk.document.category,
@@ -112,11 +115,17 @@ export class LexicalRetrievalStrategy implements RetrievalStrategy {
           finalTrustScore: trust.finalTrustScore,
           trustReasons: trust.trustReasons,
           excerpt: chunk.content.slice(0, 220),
+          retrievalMethod: this.name,
+          lexicalScore,
+          semanticScore: null,
+          rerankScore: Number((((lexicalScore / 100) * 0.45) + trust.finalTrustScore * 0.55).toFixed(2)),
+          matchedTerms: searchTerms,
         };
       }),
       queryText,
       topK,
       cacheHit: false,
+      strategy: this.name,
     };
 
     setCachedSnapshot(cacheKey, snapshot);

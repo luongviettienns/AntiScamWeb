@@ -48,6 +48,11 @@ const MessageBubble = ({ message }: { message: any }) => {
   const analysis = message.analysis;
   const risk = analysis ? getRiskConfig(analysis.status) : null;
   const RiskIcon = risk?.icon || Shield;
+  const riskScoreLabel = typeof analysis?.riskScore === 'number' ? `${analysis.riskScore}/100 Rủi ro` : null;
+  const analysisConfidenceLabel =
+    typeof analysis?.analysisConfidence === 'number'
+      ? `${Math.round(analysis.analysisConfidence * 100)}% chắc chắn`
+      : null;
 
   return (
     <div className={clsx("w-full py-6 flex justify-center", isUser ? "" : "bg-slate-50 dark:bg-[#1f2937]/30")}>
@@ -90,13 +95,22 @@ const MessageBubble = ({ message }: { message: any }) => {
               "mt-5 w-full rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-sm",
               risk.bg
             )}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className={clsx("flex items-center gap-2 font-bold text-sm uppercase tracking-wider", risk.color)}>
                   <RiskIcon className="w-5 h-5" />
                   {risk.label}
                 </div>
-                <div className={clsx("px-3 py-1 text-xs font-bold rounded-full", risk.badge)}>
-                  {analysis.confidence ? `${analysis.confidence}%` : ''} Tin cậy
+                <div className="flex items-center gap-2 flex-wrap justify-end">
+                  {riskScoreLabel && (
+                    <div className={clsx("px-3 py-1 text-xs font-bold rounded-full", risk.badge)}>
+                      {riskScoreLabel}
+                    </div>
+                  )}
+                  {analysisConfidenceLabel && (
+                    <Badge variant="secondary" className="text-xs font-semibold">
+                      {analysisConfidenceLabel}
+                    </Badge>
+                  )}
                 </div>
               </div>
 

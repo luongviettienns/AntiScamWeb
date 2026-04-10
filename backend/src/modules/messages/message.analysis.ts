@@ -5,7 +5,10 @@ export type AnalysisOutput = {
   summary: string;
   riskLevel: RiskLevel;
   riskScore: number;
+  analysisConfidence?: number;
   confidenceNote: string;
+  userExplanation?: string;
+  internalExplanation?: string;
   suspiciousSigns: string[];
   evidence: Array<Record<string, string | number | boolean | null>>;
   recommendations: string[];

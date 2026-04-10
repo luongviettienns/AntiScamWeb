@@ -260,7 +260,10 @@ function createMockMessageService() {
           summary: "Tinh huong co dau hieu yeu cau chuyen tien truoc de nhan loi ich khong ro rang.",
           riskLevel: "HIGH" as MockRiskLevel,
           riskScore: 89,
+          analysisConfidence: 0.89,
           confidenceNote: "Canh bao muc cao, nen xac minh them danh tinh nguoi gui va tuyet doi khong chuyen tien.",
+          userExplanation: "Canh bao muc cao, nen xac minh them danh tinh nguoi gui va tuyet doi khong chuyen tien.",
+          internalExplanation: "provider=google | mode=rag_context | evidenceStrength=strong | analysisTrustScore=0.89 | usedGrounding=false",
           suspiciousSigns: ["Yeu cau chuyen tien truoc", "Hua hen nhan qua hoac giu cho"],
           evidence: [
             {
@@ -316,16 +319,19 @@ function createMockMessageService() {
           content: message.content,
           analysis:
             message.senderType === "ASSISTANT" && message.assistantAnalyses[0]
-              ? {
-                  summary: message.assistantAnalyses[0].summary ?? "Tinh huong nay co dau hieu lua dao ro rang.",
-                  riskLevel: message.assistantAnalyses[0].riskLevel,
-                  riskScore: message.assistantAnalyses[0].riskScore,
-                  confidenceNote: message.assistantAnalyses[0].confidenceNote ?? null,
-                  suspiciousSigns: message.assistantAnalyses[0].suspiciousSigns ?? [],
-                  evidence: message.assistantAnalyses[0].evidence ?? [],
-                  recommendations: message.assistantAnalyses[0].recommendations ?? [],
-                  followUpQuestions: message.assistantAnalyses[0].followUpQuestions ?? [],
-                }
+                ? {
+                    summary: message.assistantAnalyses[0].summary ?? "Tinh huong nay co dau hieu lua dao ro rang.",
+                    riskLevel: message.assistantAnalyses[0].riskLevel,
+                    riskScore: message.assistantAnalyses[0].riskScore,
+                    analysisConfidence: 0.89,
+                    confidenceNote: message.assistantAnalyses[0].confidenceNote ?? null,
+                    userExplanation: message.assistantAnalyses[0].confidenceNote ?? null,
+                    internalExplanation: "provider=google | mode=rag_context | evidenceStrength=strong | analysisTrustScore=0.89 | usedGrounding=false",
+                    suspiciousSigns: message.assistantAnalyses[0].suspiciousSigns ?? [],
+                    evidence: message.assistantAnalyses[0].evidence ?? [],
+                    recommendations: message.assistantAnalyses[0].recommendations ?? [],
+                    followUpQuestions: message.assistantAnalyses[0].followUpQuestions ?? [],
+                  }
               : undefined,
           usage:
             message.senderType === "ASSISTANT" && message.assistantAnalyses[0]
@@ -402,12 +408,15 @@ function createMockAnalysisPreviewService() {
           summary: "Co dau hieu gia mao de danh cap thong tin dang nhap.",
           riskLevel: "HIGH" as const,
           riskScore: 91,
+          analysisConfidence: 0.91,
           confidenceNote: "Can xac minh URL va khong nhap thong tin dang nhap vao link la.",
+          userExplanation: "Can xac minh URL va khong nhap thong tin dang nhap vao link la.",
+          internalExplanation: "provider=google | mode=rag | evidenceStrength=strong | analysisTrustScore=0.91 | usedGrounding=false",
           fallbackReason: null,
           trustAssessment: {
             evidenceStrength: "strong" as const,
             analysisTrustScore: 0.91,
-            trustExplanation: "Evidence trust is high, so the analysis can give clearer safety guidance.",
+            trustExplanation: "Nguồn tham chiếu đủ mạnh để đưa ra khuyến nghị rõ ràng hơn.",
           },
           suspiciousSigns: ["Yeu cau dang nhap qua link la"],
           evidence: [],
@@ -528,6 +537,7 @@ function createMockKnowledgeService() {
         id,
         chunkCount: 2,
         reindexed: true,
+        vectorIndexed: false,
       };
     },
   };
@@ -538,12 +548,14 @@ function createMockRetrievalService() {
     async search(payload: {
       query: string;
       topK: number;
+      strategy?: "lexical" | "semantic" | "hybrid";
       filters?: {
         sourceTypes?: Array<"OFFICIAL" | "NEWS" | "COMMUNITY" | "INTERNAL" | "FAQ">;
         categories?: string[];
       };
     }) {
       assert.equal(payload.topK, 5);
+      assert.equal(payload.strategy, "hybrid");
       return [
         {
           documentId: "doc_001",
@@ -560,6 +572,8 @@ function createMockRetrievalService() {
           contextFitScore: 1,
           finalTrustScore: 0.95,
           trustReasons: ["sourceTrustScore=0.98", "freshnessScore=0.88"],
+          retrievalMethod: "lexical" as const,
+          matchedTerms: ["ngan", "hang"],
         },
       ];
     },
@@ -582,20 +596,47 @@ function createMockMetricsService() {
 
 function createMockBenchmarkService() {
   return {
-    async testMode(mode: "prompt_only" | "rag" | "rag_context" | "research") {
+    async testMode(mode: "prompt_only" | "rag" | "rag_context" | "research" | "semantic" | "hybrid") {
       return {
         mode,
-        accuracy: mode === "research" ? 0.93 : mode === "rag_context" ? 0.9 : mode === "rag" ? 0.89 : 0.72,
+        accuracy:
+          mode === "research" ? 0.93
+            : mode === "hybrid" ? 0.92
+            : mode === "rag_context" ? 0.9
+            : mode === "semantic" ? 0.88
+            : mode === "rag" ? 0.89
+            : 0.72,
         total: 18,
-        correct: mode === "research" ? 17 : mode === "rag_context" ? 16 : mode === "rag" ? 16 : 13,
+        correct:
+          mode === "research" ? 17
+            : mode === "hybrid" ? 17
+            : mode === "rag_context" ? 16
+            : mode === "semantic" ? 16
+            : mode === "rag" ? 16
+            : 13,
         confusionMatrix: {
-          truePositive: mode === "research" ? 10 : mode === "prompt_only" ? 7 : 9,
+          truePositive: mode === "research" || mode === "hybrid" ? 10 : mode === "prompt_only" ? 7 : 9,
           falsePositive: mode === "prompt_only" ? 3 : 1,
-          falseNegative: mode === "research" ? 0 : mode === "prompt_only" ? 3 : 1,
+          falseNegative: mode === "research" || mode === "hybrid" ? 0 : mode === "prompt_only" ? 3 : 1,
         },
-        retrievalHitRate: mode === "prompt_only" ? 0 : mode === "research" ? 0.94 : 0.9,
-        topicMatchRate: mode === "prompt_only" ? 0 : mode === "research" ? 0.89 : 0.85,
-        trustWeightedAccuracy: mode === "research" ? 0.9 : mode === "prompt_only" ? 0.58 : 0.84,
+        retrievalHitRate:
+          mode === "prompt_only" ? 0
+            : mode === "research" ? 0.94
+            : mode === "hybrid" ? 0.93
+            : mode === "semantic" ? 0.88
+            : 0.9,
+        topicMatchRate:
+          mode === "prompt_only" ? 0
+            : mode === "research" ? 0.89
+            : mode === "hybrid" ? 0.88
+            : mode === "semantic" ? 0.82
+            : 0.85,
+        trustWeightedAccuracy:
+          mode === "research" ? 0.9
+            : mode === "hybrid" ? 0.89
+            : mode === "prompt_only" ? 0.58
+            : mode === "semantic" ? 0.81
+            : 0.84,
         results: [
           {
             id: "prize-001",
@@ -619,6 +660,8 @@ function createMockBenchmarkService() {
         rag: await this.testMode("rag"),
         rag_context: await this.testMode("rag_context"),
         research: await this.testMode("research"),
+        semantic: await this.testMode("semantic"),
+        hybrid: await this.testMode("hybrid"),
       };
     },
   };
@@ -989,6 +1032,9 @@ test("POST /api/analysis/preview returns prompt preview and analysis output", as
     const payload = await response.json();
     assert.equal(payload.success, true);
     assert.equal(payload.data.analysis.riskLevel, "HIGH");
+    assert.equal(payload.data.analysis.analysisConfidence, 0.91);
+    assert.equal(payload.data.analysis.userExplanation, "Can xac minh URL va khong nhap thong tin dang nhap vao link la.");
+    assert.match(payload.data.analysis.internalExplanation, /provider=google/);
     assert.equal(payload.data.usage.retrievalCount, 1);
     assert.equal(payload.data.promptPreview.profile.interactionType, "suspicious_check");
     assert.equal(payload.data.analysis.trustAssessment.evidenceStrength, "strong");
@@ -1058,7 +1104,7 @@ test("GET /api/knowledge/:id returns trust metadata inputs", async () => {
   });
 });
 
-test("POST /api/retrieval/search returns lexical retrieval results", async () => {
+test("POST /api/retrieval/search returns hybrid retrieval results", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/retrieval/search`, {
       method: "POST",
@@ -1069,6 +1115,7 @@ test("POST /api/retrieval/search returns lexical retrieval results", async () =>
       body: JSON.stringify({
         query: "xac minh tai khoan ngan hang qua link",
         topK: 5,
+        strategy: "hybrid",
         filters: {
           sourceTypes: ["OFFICIAL"],
           categories: ["bank_impersonation"],
@@ -1083,11 +1130,13 @@ test("POST /api/retrieval/search returns lexical retrieval results", async () =>
     assert.equal(payload.data[0].sourceType, "OFFICIAL");
     assert.equal(payload.data[0].sourceTrustScore, 0.98);
     assert.equal(payload.data[0].finalTrustScore, 0.95);
+    assert.equal(payload.data[0].retrievalMethod, "lexical");
+    assert.ok(Array.isArray(payload.data[0].matchedTerms));
     assert.ok(Array.isArray(payload.data[0].trustReasons));
   });
 });
 
-test("POST /api/benchmark/run compares prompt_only, rag, rag_context and research", async () => {
+test("POST /api/benchmark/run compares prompt_only, rag, rag_context, research, semantic and hybrid", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/benchmark/run`, {
       method: "POST",
@@ -1105,8 +1154,11 @@ test("POST /api/benchmark/run compares prompt_only, rag, rag_context and researc
     assert.equal(payload.data.rag.mode, "rag");
     assert.equal(payload.data.rag_context.mode, "rag_context");
     assert.equal(payload.data.research.mode, "research");
+    assert.equal(payload.data.semantic.mode, "semantic");
+    assert.equal(payload.data.hybrid.mode, "hybrid");
     assert.ok(payload.data.rag.accuracy > payload.data.prompt_only.accuracy);
     assert.ok(payload.data.research.accuracy >= payload.data.rag_context.accuracy);
+    assert.ok(payload.data.hybrid.accuracy >= payload.data.semantic.accuracy);
     assert.equal(payload.data.rag.retrievalHitRate, 0.9);
     assert.equal(payload.data.rag.topicMatchRate, 0.85);
   });

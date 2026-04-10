@@ -127,4 +127,23 @@ export class KnowledgeRepository {
       },
     });
   }
+
+  async listChunksByDocumentId(documentId: string) {
+    return prisma.knowledgeChunk.findMany({
+      where: { documentId },
+      orderBy: { chunkIndex: "asc" },
+      include: {
+        document: true,
+      },
+    });
+  }
+
+  async updateChunkVectorRefs(items: Array<{ id: string; vectorRef: string | null }>) {
+    return prisma.$transaction(
+      items.map((item) => prisma.knowledgeChunk.update({
+        where: { id: item.id },
+        data: { vectorRef: item.vectorRef },
+      })),
+    );
+  }
 }

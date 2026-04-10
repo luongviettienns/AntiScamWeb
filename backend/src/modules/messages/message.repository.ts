@@ -192,7 +192,10 @@ export class MessageRepository {
       mode: AnalysisMode;
       riskLevel: RiskLevel;
       riskScore: number;
+      analysisConfidence?: number | null;
       confidenceNote: string | null;
+      userExplanation?: string | null;
+      internalExplanation?: string | null;
       summary: string;
       suspiciousSigns: string[];
       evidence: object[];
@@ -213,7 +216,10 @@ export class MessageRepository {
         mode: params.mode,
         riskLevel: params.riskLevel,
         riskScore: params.riskScore,
+        analysisConfidence: params.analysisConfidence,
         confidenceNote: params.confidenceNote,
+        userExplanation: params.userExplanation,
+        internalExplanation: params.internalExplanation,
         summary: params.summary,
         suspiciousSigns: params.suspiciousSigns,
         evidence: params.evidence,
@@ -298,26 +304,75 @@ export class MessageRepository {
       take: Math.max(take * 3, 10),
     });
 
-    return chunks
-      .map((chunk) => ({
-        id: chunk.id,
-        content: chunk.content,
-        chunkIndex: chunk.chunkIndex,
-        metadata: chunk.metadata,
+    return this.mapKnowledgeChunks(chunks).sort((left, right) => right.document.trustScore - left.document.trustScore).slice(0, take);
+  }
+
+  async listKnowledgeChunksForSemanticSearch(params: {
+    activeTopic?: string | null;
+    limit: number;
+  }) {
+    const chunks = await prisma.knowledgeChunk.findMany({
+      where: {
         document: {
-          id: chunk.document.id,
-          title: chunk.document.title,
-          category: chunk.document.category,
-          sourceType: chunk.document.sourceType,
-          sourceName: chunk.document.sourceName,
-          sourceUrl: chunk.document.sourceUrl,
-          trustScore: Number(chunk.document.trustScore),
-          publishedAt: chunk.document.publishedAt,
-          language: chunk.document.language,
+          status: "ACTIVE",
+          language: "vi",
+          ...(params.activeTopic ? {
+            OR: [
+              { category: { contains: params.activeTopic } },
+              { title: { contains: params.activeTopic } },
+            ],
+          } : {}),
         },
-      }))
-      .sort((left, right) => right.document.trustScore - left.document.trustScore)
-      .slice(0, take);
+      },
+      include: {
+        document: true,
+      },
+      take: params.limit,
+      orderBy: [
+        { document: { publishedAt: "desc" } },
+        { updatedAt: "desc" },
+      ],
+    });
+
+    return this.mapKnowledgeChunks(chunks);
+  }
+
+  private mapKnowledgeChunks(
+    chunks: Array<{
+      id: string;
+      content: string;
+      chunkIndex: number;
+      metadata: unknown;
+      document: {
+        id: string;
+        title: string;
+        category: string;
+        sourceType: string;
+        sourceName: string | null;
+        sourceUrl: string | null;
+        trustScore: Prisma.Decimal;
+        publishedAt: Date | null;
+        language: string;
+      };
+    }>,
+  ) {
+    return chunks.map((chunk) => ({
+      id: chunk.id,
+      content: chunk.content,
+      chunkIndex: chunk.chunkIndex,
+      metadata: chunk.metadata,
+      document: {
+        id: chunk.document.id,
+        title: chunk.document.title,
+        category: chunk.document.category,
+        sourceType: chunk.document.sourceType,
+        sourceName: chunk.document.sourceName,
+        sourceUrl: chunk.document.sourceUrl,
+        trustScore: Number(chunk.document.trustScore),
+        publishedAt: chunk.document.publishedAt,
+        language: chunk.document.language,
+      },
+    }));
   }
 
   async createRetrievalLog(params: {
@@ -348,7 +403,10 @@ export class MessageRepository {
     mode: AnalysisMode;
     riskLevel: RiskLevel;
     riskScore: number;
+    analysisConfidence?: number | null;
     confidenceNote: string | null;
+    userExplanation?: string | null;
+    internalExplanation?: string | null;
     summary: string;
     suspiciousSigns: string[];
     evidence: object[];
@@ -375,7 +433,10 @@ export class MessageRepository {
           mode: params.mode,
           riskLevel: params.riskLevel,
           riskScore: params.riskScore,
+          analysisConfidence: params.analysisConfidence,
           confidenceNote: params.confidenceNote,
+          userExplanation: params.userExplanation,
+          internalExplanation: params.internalExplanation,
           summary: params.summary,
           suspiciousSigns: params.suspiciousSigns,
           evidence: params.evidence,

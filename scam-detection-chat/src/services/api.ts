@@ -237,3 +237,22 @@ export async function runBenchmark(mode?: string) {
     body: JSON.stringify(mode ? { mode } : {}),
   });
 }
+
+// ─── Admin: AI Settings ────────────────────────────────────────────────────
+export async function getAdminAiSettings() {
+  return apiFetch('/api/admin/settings/ai');
+}
+
+export async function testAdminGeminiApiKey(apiKey: string) {
+  return apiFetch('/api/admin/settings/ai/test', {
+    method: 'POST',
+    body: JSON.stringify({ apiKey }),
+  }, false);
+}
+
+export async function updateAdminGeminiApiKey(apiKey: string, applyImmediately = false) {
+  return apiFetch('/api/admin/settings/ai', {
+    method: 'PATCH',
+    body: JSON.stringify({ apiKey, applyImmediately }),
+  }, false);
+}

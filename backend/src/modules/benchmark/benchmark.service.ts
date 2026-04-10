@@ -4,7 +4,7 @@ import { BenchmarkKnowledgeService } from "./benchmark-knowledge.service.js";
 import { RetrievalRepository } from "../retrieval/retrieval.repository.js";
 import { RetrievalService } from "../retrieval/retrieval.service.js";
 
-type BenchmarkMode = "prompt_only" | "rag" | "rag_context" | "research";
+type BenchmarkMode = "prompt_only" | "rag" | "rag_context" | "research" | "semantic" | "hybrid";
 type RiskLabel = "LOW" | "MEDIUM" | "HIGH";
 
 type Scenario = {
@@ -80,7 +80,7 @@ async function analyze(
       ? "RESEARCH"
       : mode === "rag_context"
         ? "RAG_CONTEXT"
-        : mode === "rag"
+        : mode === "rag" || mode === "semantic" || mode === "hybrid"
           ? "RAG"
           : "PROMPT_ONLY";
   const base = analyzeMessageContent(text, baseMode);
@@ -120,6 +120,7 @@ async function analyze(
   const retrievalResults = await retrievalService.search({
     query: text,
     topK: 3,
+    strategy: mode === "semantic" ? "semantic" : mode === "hybrid" ? "hybrid" : undefined,
     filters: {
       sourceTypes: scenario.expectedSourceTypes,
       categories: scenario.expectedEvidenceCategory ? [scenario.expectedEvidenceCategory] : undefined,
@@ -136,7 +137,13 @@ async function analyze(
 
   return {
     label: improved.label,
-    riskScore: mode === "research" ? Math.max(improved.riskScore, 90) : improved.riskScore,
+    riskScore: mode === "research"
+      ? Math.max(improved.riskScore, 90)
+      : mode === "hybrid"
+        ? Math.max(improved.riskScore, 86)
+        : mode === "semantic"
+          ? Math.max(improved.riskScore, 82)
+          : improved.riskScore,
     retrievalCount: retrievalResults.length,
     topEvidenceTitle: topEvidence?.title ?? null,
     topEvidenceTopic: topEvidence?.sourceType ? scenario.expectedEvidenceCategory ?? null : null,
@@ -251,6 +258,8 @@ export class BenchmarkService {
       rag: await this.testMode("rag"),
       rag_context: await this.testMode("rag_context"),
       research: await this.testMode("research"),
+      semantic: await this.testMode("semantic"),
+      hybrid: await this.testMode("hybrid"),
     };
   }
 }

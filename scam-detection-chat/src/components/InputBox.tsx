@@ -3,8 +3,9 @@ import { Send, Settings2, ShieldAlert, ChevronUp } from 'lucide-react';
 import { clsx } from 'clsx';
 
 const modeOptions = [
-  { id: 'auto', label: 'Auto (Khuyên dùng)' },
+  { id: 'auto', label: 'Auto (Khuyến dùng)' },
   { id: 'prompt_only', label: 'Prompt Only' },
+  { id: 'rag', label: 'RAG' },
   { id: 'research', label: 'Research (Tìm kiếm Web)' },
 ];
 

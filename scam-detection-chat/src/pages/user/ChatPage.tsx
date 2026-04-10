@@ -149,6 +149,7 @@ export default function ChatPage() {
             activeView="chat"
             conversationIdOverride={isGuest ? undefined : conversationId}
             isGuest={isGuest}
+            onConversationCreated={(newConversationId) => navigate(`/chat/${newConversationId}`, { replace: true })}
           />
         </div>
       </div>

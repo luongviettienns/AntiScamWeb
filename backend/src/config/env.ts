@@ -30,6 +30,7 @@ const envSchema = z.object({
   GEMINI_MAX_RETRIES: z.coerce.number().default(2),
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_MODEL: z.string().default("gemini-3-flash-preview"),
+  SETTINGS_ENCRYPTION_KEY: z.string().min(1, "SETTINGS_ENCRYPTION_KEY is required").default("dev-only-settings-encryption-key-change-me"),
   ENABLE_WEB_GROUNDING: z
     .string()
     .optional()
@@ -44,6 +45,16 @@ const envSchema = z.object({
     .transform((value) => value === "true"),
   GEMINI_RESEARCH_MODEL: z.string().default(""),
   RESEARCH_MAX_SOURCES: z.coerce.number().int().min(1).max(10).default(5),
+  RETRIEVAL_STRATEGY: z.enum(["lexical", "semantic", "hybrid"]).default("hybrid"),
+  SEMANTIC_TOP_K: z.coerce.number().int().min(1).max(20).default(4),
+  SEMANTIC_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.2),
+  EMBEDDING_PROVIDER: z.enum(["internal", "gemini"]).default("internal"),
+  EMBEDDING_MODEL: z.string().default("internal-bow-v1"),
+  VECTOR_STORE_PROVIDER: z.enum(["internal", "qdrant"]).default("internal"),
+  QDRANT_URL: z.string().default(""),
+  QDRANT_API_KEY: z.string().default(""),
+  QDRANT_COLLECTION: z.string().default("knowledge_chunks"),
+  QDRANT_VECTOR_SIZE: z.coerce.number().int().min(8).max(4096).default(256),
 });
 
 export const env = envSchema.parse(process.env);

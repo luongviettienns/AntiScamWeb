@@ -123,6 +123,9 @@ test("AnalysisService uses grounded Gemini analysis for rag_context when groundi
   assert.equal(groundedCalls, 1);
   assert.equal(normalCalls, 0);
   assert.equal(result.analysis.riskLevel, "HIGH");
+  assert.equal(result.analysis.analysisConfidence, 0.92);
+  assert.match(result.analysis.userExplanation ?? "", /Nguon web ho tro nhan dinh nay|Nguồn tham chiếu/);
+  assert.match(result.analysis.internalExplanation ?? "", /provider=google/);
   assert.equal(result.providerName, "google");
   assert.equal(result.modelName.length > 0, true);
 });
@@ -167,6 +170,9 @@ test("AnalysisService falls back to standard Gemini analysis when grounded reque
   assert.equal(groundedCalls, 1);
   assert.equal(normalCalls, 1);
   assert.equal(result.analysis.riskLevel, "MEDIUM");
+  assert.equal(result.analysis.analysisConfidence, 0.92);
+  assert.match(result.analysis.userExplanation ?? "", /Dung fallback Gemini thuong|Nguồn tham chiếu/);
+  assert.match(result.analysis.internalExplanation ?? "", /provider=google/);
   assert.equal(result.providerName, "google");
 });
 
@@ -245,6 +251,7 @@ test("AnalysisService uses grounded Gemini analysis for research mode when groun
   assert.equal(providerCalls, 1);
   assert.equal(groundedCalls, 1);
   assert.equal(result.effectiveMode, "research");
+  assert.equal(result.analysis.analysisConfidence, 0.92);
   assert.equal(result.grounding.used, true);
   assert.equal(result.grounding.sources.length, 1);
 });

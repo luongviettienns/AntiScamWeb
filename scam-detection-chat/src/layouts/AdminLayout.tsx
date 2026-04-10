@@ -41,6 +41,7 @@ export default function AdminLayout() {
             <NavLink to="/admin/reports">Báo cáo Mới</NavLink>
             <NavLink to="/admin/knowledge">Knowledge Base</NavLink>
             <NavLink to="/admin/benchmark">Hiệu suất Mô hình</NavLink>
+            <NavLink to="/admin/settings">Cấu hình AI</NavLink>
           </nav>
         </aside>
         <main className="flex-1 overflow-auto bg-gray-50/50 dark:bg-gray-950/20 w-full relative">

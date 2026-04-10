@@ -28,6 +28,7 @@ import AdminDashboardPage from './pages/admin/AdminDashboardPage';
 import AdminReportsPage from './pages/admin/AdminReportsPage';
 import AdminKnowledgePage from './pages/admin/AdminKnowledgePage';
 import AdminBenchmarkPage from './pages/admin/AdminBenchmarkPage';
+import AdminSettingsPage from './pages/admin/AdminSettingsPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -120,6 +121,7 @@ export default function App() {
             <Route path="/admin/reports" element={<AdminReportsPage />} />
             <Route path="/admin/knowledge" element={<AdminKnowledgePage />} />
             <Route path="/admin/benchmark" element={<AdminBenchmarkPage />} />
+            <Route path="/admin/settings" element={<AdminSettingsPage />} />
           </Route>
 
           {/* ── Fallback ─────────────────────────────────────────────── */}
