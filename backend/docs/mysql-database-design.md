@@ -69,6 +69,12 @@ Lưu structured output của AI analysis hiện tại:
 - `recommendations_json`
 - `follow_up_questions_json`
 
+Mode lưu trong `analysis_results.mode` hiện hỗ trợ:
+- `PROMPT_ONLY`
+- `RAG`
+- `RAG_CONTEXT`
+- `RESEARCH`
+
 Trong runtime hiện tại, `provider_name` thường là:
 - `google` khi chạy qua Gemini
 - `internal` khi fallback sang analyzer nội bộ
@@ -81,6 +87,9 @@ Lưu chunk text và `vector_ref` để map sang vector store ngoài MySQL.
 
 ### `retrieval_logs`
 Lưu dấu vết retrieval để debug và benchmark.
+
+### `experiment_runs`
+Lưu các lượt benchmark/evaluation theo mode phân tích, hiện cũng hỗ trợ `RESEARCH`.
 
 ## Cách dùng
 
@@ -107,6 +116,10 @@ DATABASE_URL="mysql://your_user:your_password@localhost:3306/AntiScamDB"
 - `vector_ref` chỉ là reference sang vector store, không lưu vector thật trong MySQL.
 - Các cột JSON được dùng để giữ output AI linh hoạt nhưng vẫn có cấu trúc.
 - Nếu muốn migrate bằng Prisma về sau, schema SQL này nên giữ đồng bộ với `backend/prisma/schema.prisma`.
+- Với thay đổi enum mode gần đây, cần giữ đồng bộ cả:
+  - `backend/prisma/schema.prisma`
+  - `backend/prisma/mysql-bootstrap.sql`
+  - file alter thủ công như `backend/prisma/2026-04-03-add-research-mode.sql` nếu DB đã tồn tại
 
 ## Bước tiếp theo hợp lý
 1. Tạo database bằng `backend/prisma/mysql-bootstrap.sql`

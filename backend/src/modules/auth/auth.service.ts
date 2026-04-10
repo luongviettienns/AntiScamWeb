@@ -152,6 +152,38 @@ export class AuthService {
     return serializeUser(user);
   }
 
+  async refresh(payload: { refreshToken: string }) {
+    const refreshTokenHash = hashRefreshToken(payload.refreshToken);
+    const storedToken = await this.repository.findActiveRefreshTokenByHash(refreshTokenHash);
+
+    if (!storedToken || storedToken.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(401, "UNAUTHORIZED", "Invalid or expired refresh token");
+    }
+
+    await this.repository.revokeRefreshTokenByHash(refreshTokenHash);
+    await this.repository.touchLastLogin(storedToken.user.id);
+
+    const tokens = await this.issueTokens({
+      id: storedToken.user.id,
+      email: storedToken.user.email,
+      role: storedToken.user.role,
+    });
+
+    return {
+      user: serializeUser(storedToken.user),
+      tokens,
+    };
+  }
+
+  async logout(payload: { refreshToken: string }) {
+    const refreshTokenHash = hashRefreshToken(payload.refreshToken);
+    await this.repository.revokeRefreshTokenByHash(refreshTokenHash);
+
+    return {
+      loggedOut: true,
+    };
+  }
+
   verifyAccessToken(token: string): AuthenticatedUser {
     try {
       const payload = jwt.verify(token, env.JWT_SECRET) as jwt.JwtPayload;

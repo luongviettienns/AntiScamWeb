@@ -4,6 +4,7 @@ import express from "express";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import jwt from "jsonwebtoken";
+import type { GroundingProviderName, GroundingSourceType } from "./modules/analysis/analysis.types.js";
 import { createAnalysisRouter } from "./modules/analysis/analysis.routes.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { createBenchmarkRouter } from "./modules/benchmark/benchmark.routes.js";
@@ -36,8 +37,18 @@ type MockMessage = {
   content: string;
   createdAt: Date;
   assistantAnalyses: Array<{
+    summary?: string;
     riskLevel: "LOW" | "MEDIUM" | "HIGH";
     riskScore: number;
+    confidenceNote?: string | null;
+    suspiciousSigns?: string[];
+    evidence?: object[];
+    recommendations?: string[];
+    followUpQuestions?: string[];
+    providerName?: string;
+    modelName?: string;
+    retrievalCount?: number;
+    latencyMs?: number | null;
   }>;
 };
 
@@ -85,8 +96,30 @@ function createMockAuthService() {
         },
         tokens: {
           accessToken: createAccessToken(),
-          refreshToken: "refresh_token_001",
+          refreshToken: "refresh_token_001_refresh_token_001_refresh_token",
         },
+      };
+    },
+    async refresh(payload: { refreshToken: string }) {
+      assert.equal(payload.refreshToken, "refresh_token_001_refresh_token_001_refresh_token");
+      return {
+        user: {
+          id: "user_001",
+          name: "Test User",
+          email: "user_001@example.com",
+          role: "USER" as const,
+          status: "ACTIVE" as const,
+        },
+        tokens: {
+          accessToken: createAccessToken(),
+          refreshToken: "refresh_token_002_refresh_token_002_refresh_token",
+        },
+      };
+    },
+    async logout(payload: { refreshToken: string }) {
+      assert.equal(payload.refreshToken, "refresh_token_001_refresh_token_001_refresh_token");
+      return {
+        loggedOut: true,
       };
     },
     async getProfile(userId: string) {
@@ -182,8 +215,29 @@ function createMockMessageService() {
       createdAt: new Date("2026-04-03T10:05:02.000Z"),
       assistantAnalyses: [
         {
+          summary: "Tinh huong nay co dau hieu lua dao ro rang.",
           riskLevel: "HIGH",
           riskScore: 89,
+          confidenceNote: "Da doi chieu nguon web va can than trong o muc cao.",
+          suspiciousSigns: ["Yeu cau chuyen tien truoc"],
+          evidence: [
+            {
+              title: "Canh bao gia mao ngan hang",
+              sourceName: "sbv.gov.vn",
+              sourceUrl: "https://www.sbv.gov.vn/canh-bao",
+              excerpt: "Nguon duoc grounding tu truy van Serper.",
+              trustScore: 0.92,
+              sourceType: "OFFICIAL" as GroundingSourceType,
+              searchQuery: "xac minh giao dich bat thuong",
+              grounded: true,
+            },
+          ],
+          recommendations: ["Khong chuyen tien"],
+          followUpQuestions: ["Ban da chuyen tien chua?"],
+          providerName: "google",
+          modelName: "gemini-3-flash-preview",
+          retrievalCount: 3,
+          latencyMs: 1840,
         },
       ],
     },
@@ -196,7 +250,7 @@ function createMockMessageService() {
         throw new AppError(404, "NOT_FOUND", "Conversation not found");
       }
 
-      assert.equal(payload.mode, "rag_context");
+      assert.ok(["auto", "rag_context", "research"].includes(payload.mode));
 
       return {
         messageId: "msg_101",
@@ -223,6 +277,26 @@ function createMockMessageService() {
           retrievalCount: 3,
           model: "gemini-3-flash-preview",
           latencyMs: 1840,
+          grounding: {
+            used: payload.mode === "research",
+            provider: (payload.mode === "research" ? "serper" : null) as GroundingProviderName | null,
+            searchQueries: payload.mode === "research" ? ["xac minh giao dich bat thuong"] : [],
+            sources:
+              payload.mode === "research"
+                ? [
+                    {
+                      title: "Canh bao gia mao ngan hang",
+                      sourceName: "sbv.gov.vn",
+                      sourceUrl: "https://www.sbv.gov.vn/canh-bao",
+                      excerpt: "Nguon duoc grounding tu Google Search.",
+                      trustScore: 0.92,
+                      sourceType: "OFFICIAL" as GroundingSourceType,
+                      searchQuery: "xac minh giao dich bat thuong",
+                      grounded: true,
+                    },
+                  ]
+                : [],
+          },
         },
       };
     },
@@ -243,8 +317,37 @@ function createMockMessageService() {
           analysis:
             message.senderType === "ASSISTANT" && message.assistantAnalyses[0]
               ? {
+                  summary: message.assistantAnalyses[0].summary ?? "Tinh huong nay co dau hieu lua dao ro rang.",
                   riskLevel: message.assistantAnalyses[0].riskLevel,
                   riskScore: message.assistantAnalyses[0].riskScore,
+                  confidenceNote: message.assistantAnalyses[0].confidenceNote ?? null,
+                  suspiciousSigns: message.assistantAnalyses[0].suspiciousSigns ?? [],
+                  evidence: message.assistantAnalyses[0].evidence ?? [],
+                  recommendations: message.assistantAnalyses[0].recommendations ?? [],
+                  followUpQuestions: message.assistantAnalyses[0].followUpQuestions ?? [],
+                }
+              : undefined,
+          usage:
+            message.senderType === "ASSISTANT" && message.assistantAnalyses[0]
+              ? {
+                  retrievalCount: message.assistantAnalyses[0].retrievalCount ?? 0,
+                  model: message.assistantAnalyses[0].modelName ?? "gemini-3-flash-preview",
+                  latencyMs: message.assistantAnalyses[0].latencyMs ?? 0,
+                  grounding: {
+                    used: true,
+                    provider: "serper" as GroundingProviderName,
+                    searchQueries: ["xac minh giao dich bat thuong"],
+                    sources: (message.assistantAnalyses[0].evidence ?? []) as Array<{
+                      title: string;
+                      sourceName: string;
+                      sourceUrl: string;
+                      excerpt: string;
+                      trustScore: number;
+                      sourceType: GroundingSourceType;
+                      searchQuery: string;
+                      grounded: boolean;
+                    }>,
+                  },
                 }
               : undefined,
           createdAt: message.createdAt,
@@ -261,8 +364,8 @@ function createMockMessageService() {
 function createMockAnalysisPreviewService() {
   return {
     async preview(
-      userId: string,
-      payload: { content: string; mode: "prompt_only" | "rag" | "rag_context"; conversationId?: string },
+      userId: string | null,
+      payload: { content: string; mode: "auto" | "prompt_only" | "rag" | "rag_context" | "research"; conversationId?: string },
     ) {
       assert.equal(userId, "user_001");
       assert.equal(payload.mode, "rag");
@@ -300,6 +403,7 @@ function createMockAnalysisPreviewService() {
           riskLevel: "HIGH" as const,
           riskScore: 91,
           confidenceNote: "Can xac minh URL va khong nhap thong tin dang nhap vao link la.",
+          fallbackReason: null,
           trustAssessment: {
             evidenceStrength: "strong" as const,
             analysisTrustScore: 0.91,
@@ -314,6 +418,12 @@ function createMockAnalysisPreviewService() {
           retrievalCount: 1,
           model: "gemini-3-flash-preview",
           latencyMs: 1200,
+          grounding: {
+            used: false,
+            provider: null,
+            searchQueries: [],
+            sources: [],
+          },
         },
       };
     },
@@ -472,20 +582,20 @@ function createMockMetricsService() {
 
 function createMockBenchmarkService() {
   return {
-    async testMode(mode: "prompt_only" | "rag") {
+    async testMode(mode: "prompt_only" | "rag" | "rag_context" | "research") {
       return {
         mode,
-        accuracy: mode === "rag" ? 0.89 : 0.72,
+        accuracy: mode === "research" ? 0.93 : mode === "rag_context" ? 0.9 : mode === "rag" ? 0.89 : 0.72,
         total: 18,
-        correct: mode === "rag" ? 16 : 13,
+        correct: mode === "research" ? 17 : mode === "rag_context" ? 16 : mode === "rag" ? 16 : 13,
         confusionMatrix: {
-          truePositive: mode === "rag" ? 9 : 7,
-          falsePositive: mode === "rag" ? 1 : 3,
-          falseNegative: mode === "rag" ? 1 : 3,
+          truePositive: mode === "research" ? 10 : mode === "prompt_only" ? 7 : 9,
+          falsePositive: mode === "prompt_only" ? 3 : 1,
+          falseNegative: mode === "research" ? 0 : mode === "prompt_only" ? 3 : 1,
         },
-        retrievalHitRate: mode === "rag" ? 0.9 : 0,
-        topicMatchRate: mode === "rag" ? 0.85 : 0,
-        trustWeightedAccuracy: mode === "rag" ? 0.84 : 0.58,
+        retrievalHitRate: mode === "prompt_only" ? 0 : mode === "research" ? 0.94 : 0.9,
+        topicMatchRate: mode === "prompt_only" ? 0 : mode === "research" ? 0.89 : 0.85,
+        trustWeightedAccuracy: mode === "research" ? 0.9 : mode === "prompt_only" ? 0.58 : 0.84,
         results: [
           {
             id: "prize-001",
@@ -494,11 +604,11 @@ function createMockBenchmarkService() {
             actual: "HIGH" as const,
             correct: true,
             riskScore: 91,
-            retrievalCount: mode === "rag" ? 2 : 0,
-            topEvidenceTitle: mode === "rag" ? "Canh bao gia mao ngan hang" : null,
-            topEvidenceTopic: mode === "rag" ? "bank_impersonation" : null,
-            topEvidenceTrust: mode === "rag" ? 0.94 : null,
-            retrievalMatched: mode === "rag",
+            retrievalCount: mode === "prompt_only" ? 0 : 2,
+            topEvidenceTitle: mode === "prompt_only" ? null : "Canh bao gia mao ngan hang",
+            topEvidenceTopic: mode === "prompt_only" ? null : "bank_impersonation",
+            topEvidenceTrust: mode === "prompt_only" ? null : 0.94,
+            retrievalMatched: mode !== "prompt_only",
           },
         ],
       };
@@ -507,6 +617,8 @@ function createMockBenchmarkService() {
       return {
         prompt_only: await this.testMode("prompt_only"),
         rag: await this.testMode("rag"),
+        rag_context: await this.testMode("rag_context"),
+        research: await this.testMode("research"),
       };
     },
   };
@@ -514,8 +626,8 @@ function createMockBenchmarkService() {
 
 function createMockEvaluationsService() {
   return {
-    async createRun(payload: { name: string; mode: "prompt_only" | "rag" | "rag_context"; datasetName: string }) {
-      assert.equal(payload.mode, "rag_context");
+    async createRun(payload: { name: string; mode: "prompt_only" | "rag" | "rag_context" | "research"; datasetName: string }) {
+      assert.equal(payload.mode, "research");
       return {
         runId: "run_001",
         status: "PENDING" as const,
@@ -526,14 +638,14 @@ function createMockEvaluationsService() {
         items: [
           {
             runId: "run_001",
-            name: "benchmark-rag-context-v1",
-            mode: "RAG_CONTEXT" as const,
+            name: "benchmark-research-v1",
+            mode: "RESEARCH" as const,
             datasetName: "scam-dataset-v1",
             status: "COMPLETED" as const,
-            accuracy: 0.86,
+            accuracy: 0.91,
             highRiskRecall: 1,
-            lowRiskFalseAlertRate: 0.2,
-            trustAlignedDecisionRate: 0.8,
+            lowRiskFalseAlertRate: 0.12,
+            trustAlignedDecisionRate: 0.88,
             createdAt: new Date("2026-04-03T10:15:00.000Z"),
           },
         ],
@@ -632,8 +744,33 @@ test("POST /api/conversations/:id/messages returns structured analysis contract"
     assert.equal(payload.data.analysis.riskScore, 89);
     assert.equal(payload.data.usage.retrievalCount, 3);
     assert.equal(payload.data.usage.model, "gemini-3-flash-preview");
+    assert.equal(payload.data.usage.grounding.used, false);
     assert.ok(Array.isArray(payload.data.analysis.evidence));
     assert.ok(Array.isArray(payload.data.analysis.recommendations));
+  });
+});
+
+test("POST /api/conversations/:id/messages accepts research mode and returns grounding metadata", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/conversations/conv_test_001/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${createAccessToken()}`,
+      },
+      body: JSON.stringify({
+        content: "Hay research giup toi link xac minh tai khoan ngan hang nay",
+        mode: "research",
+        attachments: [],
+      }),
+    });
+
+    assert.equal(response.status, 201);
+    const payload = await response.json();
+    assert.equal(payload.success, true);
+    assert.equal(payload.data.usage.grounding.used, true);
+    assert.equal(payload.data.usage.grounding.sources.length, 1);
+    assert.equal(payload.data.usage.grounding.sources[0].sourceType, "OFFICIAL");
   });
 });
 
@@ -651,10 +788,11 @@ test("GET /api/conversations/:id/messages returns ordered chat history", async (
     assert.equal(payload.data.items.length, 2);
     assert.equal(payload.data.items[0].senderType, "USER");
     assert.equal(payload.data.items[1].senderType, "ASSISTANT");
-    assert.deepEqual(payload.data.items[1].analysis, {
-      riskLevel: "HIGH",
-      riskScore: 89,
-    });
+    assert.equal(payload.data.items[1].analysis.riskLevel, "HIGH");
+    assert.equal(payload.data.items[1].analysis.summary, "Tinh huong nay co dau hieu lua dao ro rang.");
+    assert.equal(payload.data.items[1].usage.grounding.used, true);
+    assert.equal(payload.data.items[1].usage.grounding.provider, "serper");
+    assert.equal(payload.data.items[1].usage.grounding.sources.length, 1);
   });
 });
 
@@ -793,6 +931,46 @@ test("GET /api/auth/me returns current user profile", async () => {
   });
 });
 
+test("POST /api/auth/refresh rotates tokens", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/auth/refresh`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        refreshToken: "refresh_token_001_refresh_token_001_refresh_token",
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.success, true);
+    assert.equal(payload.data.user.email, "user_001@example.com");
+    assert.ok(payload.data.tokens.accessToken);
+    assert.equal(payload.data.tokens.refreshToken, "refresh_token_002_refresh_token_002_refresh_token");
+  });
+});
+
+test("POST /api/auth/logout revokes refresh token", async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        refreshToken: "refresh_token_001_refresh_token_001_refresh_token",
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.success, true);
+    assert.equal(payload.data.loggedOut, true);
+  });
+});
+
 test("POST /api/analysis/preview returns prompt preview and analysis output", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/analysis/preview`, {
@@ -814,6 +992,7 @@ test("POST /api/analysis/preview returns prompt preview and analysis output", as
     assert.equal(payload.data.usage.retrievalCount, 1);
     assert.equal(payload.data.promptPreview.profile.interactionType, "suspicious_check");
     assert.equal(payload.data.analysis.trustAssessment.evidenceStrength, "strong");
+    assert.equal(payload.data.usage.grounding.used, false);
     assert.ok(Array.isArray(payload.data.promptPreview.adaptationReasons));
     assert.ok(Array.isArray(payload.data.promptPreview.evidence));
   });
@@ -908,7 +1087,7 @@ test("POST /api/retrieval/search returns lexical retrieval results", async () =>
   });
 });
 
-test("POST /api/benchmark/run compares prompt_only and rag", async () => {
+test("POST /api/benchmark/run compares prompt_only, rag, rag_context and research", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/benchmark/run`, {
       method: "POST",
@@ -924,7 +1103,10 @@ test("POST /api/benchmark/run compares prompt_only and rag", async () => {
     assert.equal(payload.success, true);
     assert.equal(payload.data.prompt_only.mode, "prompt_only");
     assert.equal(payload.data.rag.mode, "rag");
+    assert.equal(payload.data.rag_context.mode, "rag_context");
+    assert.equal(payload.data.research.mode, "research");
     assert.ok(payload.data.rag.accuracy > payload.data.prompt_only.accuracy);
+    assert.ok(payload.data.research.accuracy >= payload.data.rag_context.accuracy);
     assert.equal(payload.data.rag.retrievalHitRate, 0.9);
     assert.equal(payload.data.rag.topicMatchRate, 0.85);
   });
@@ -946,7 +1128,7 @@ test("GET /api/metrics/summary returns aggregated runtime metrics", async () => 
   });
 });
 
-test("POST /api/evaluations/run creates evaluation run", async () => {
+test("POST /api/evaluations/run creates research evaluation run", async () => {
   await withServer(async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/evaluations/run`, {
       method: "POST",
@@ -955,8 +1137,8 @@ test("POST /api/evaluations/run creates evaluation run", async () => {
         authorization: `Bearer ${createAccessToken()}`,
       },
       body: JSON.stringify({
-        name: "benchmark-rag-context-v1",
-        mode: "rag_context",
+        name: "benchmark-research-v1",
+        mode: "research",
         datasetName: "scam-dataset-v1",
       }),
     });
@@ -980,10 +1162,10 @@ test("GET /api/evaluations/results returns evaluation summaries", async () => {
     assert.equal(response.status, 200);
     const payload = await response.json();
     assert.equal(payload.success, true);
-    assert.equal(payload.data.items[0].mode, "RAG_CONTEXT");
-    assert.equal(payload.data.items[0].accuracy, 0.86);
+    assert.equal(payload.data.items[0].mode, "RESEARCH");
+    assert.equal(payload.data.items[0].accuracy, 0.91);
     assert.equal(payload.data.items[0].highRiskRecall, 1);
-    assert.equal(payload.data.items[0].trustAlignedDecisionRate, 0.8);
+    assert.equal(payload.data.items[0].trustAlignedDecisionRate, 0.88);
   });
 });
 

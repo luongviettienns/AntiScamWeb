@@ -3,7 +3,11 @@ import { sendSuccess } from "../../utils/api-response.js";
 import { createMessageSchema, listMessagesQuerySchema } from "./message.validation.js";
 
 type MessageControllerService = {
-  createMessage: (userId: string, conversationId: string, payload: { content: string; mode: "prompt_only" | "rag" | "rag_context"; attachments: object[] }) => Promise<unknown>;
+  createMessage: (
+    userId: string,
+    conversationId: string,
+    payload: { content: string; mode: "auto" | "prompt_only" | "rag" | "rag_context" | "research"; attachments: object[] },
+  ) => Promise<unknown>;
   listMessages: (
     userId: string,
     conversationId: string,

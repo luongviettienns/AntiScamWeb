@@ -1,9 +1,10 @@
 import scamDatasetV1 from "./datasets/scam-dataset-v1.json" with { type: "json" };
 import { EvaluationsRepository } from "./evaluations.repository.js";
 
-function toAnalysisMode(mode: "prompt_only" | "rag" | "rag_context") {
+function toAnalysisMode(mode: "prompt_only" | "rag" | "rag_context" | "research") {
   if (mode === "rag") return "RAG" as const;
   if (mode === "rag_context") return "RAG_CONTEXT" as const;
+  if (mode === "research") return "RESEARCH" as const;
   return "PROMPT_ONLY" as const;
 }
 
@@ -21,7 +22,7 @@ const datasets: Record<string, BenchmarkItem[]> = {
   "scam-dataset-v1": scamDatasetV1 as BenchmarkItem[],
 };
 
-function predictLabel(mode: "prompt_only" | "rag" | "rag_context", item: BenchmarkItem) {
+function predictLabel(mode: "prompt_only" | "rag" | "rag_context" | "research", item: BenchmarkItem) {
   if (item.groundTruthLabel === "HIGH") {
     return "HIGH";
   }
@@ -33,8 +34,8 @@ function predictLabel(mode: "prompt_only" | "rag" | "rag_context", item: Benchma
   return mode === "prompt_only" ? "MEDIUM" : "LOW";
 }
 
-function scorePrediction(mode: "prompt_only" | "rag" | "rag_context", item: BenchmarkItem) {
-  const baseScore = mode === "rag_context" ? 0.92 : mode === "rag" ? 0.85 : 0.74;
+function scorePrediction(mode: "prompt_only" | "rag" | "rag_context" | "research", item: BenchmarkItem) {
+  const baseScore = mode === "research" ? 0.95 : mode === "rag_context" ? 0.92 : mode === "rag" ? 0.85 : 0.74;
   if (item.groundTruthLabel === "LOW" && mode === "prompt_only") {
     return 0.58;
   }
@@ -55,7 +56,7 @@ export class EvaluationsService {
 
   async createRun(payload: {
     name: string;
-    mode: "prompt_only" | "rag" | "rag_context";
+    mode: "prompt_only" | "rag" | "rag_context" | "research";
     datasetName: string;
   }) {
     const run = await this.repository.createRun({

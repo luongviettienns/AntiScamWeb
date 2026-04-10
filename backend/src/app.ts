@@ -13,6 +13,7 @@ import { knowledgeRouter } from "./modules/knowledge/knowledge.routes.js";
 import { createRateLimitMiddleware } from "./middleware/rate-limit.middleware.js";
 import { metricsRouter } from "./modules/metrics/metrics.routes.js";
 import { retrievalRouter } from "./modules/retrieval/retrieval.routes.js";
+import { scamReportRouter } from "./modules/scam-reports/scam-report.routes.js";
 import { sendSuccess } from "./utils/api-response.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 
@@ -25,6 +26,7 @@ type AppServices = {
   knowledgeRouter?: express.Router;
   metricsRouter?: express.Router;
   retrievalRouter?: express.Router;
+  scamReportRouter?: express.Router;
 };
 
 export function createApp(services: AppServices = {}) {
@@ -70,6 +72,7 @@ export function createApp(services: AppServices = {}) {
   app.use("/api/knowledge", services.knowledgeRouter ?? knowledgeRouter);
   app.use("/api/metrics", services.metricsRouter ?? metricsRouter);
   app.use("/api/retrieval", services.retrievalRouter ?? retrievalRouter);
+  app.use("/api/scam-reports", services.scamReportRouter ?? scamReportRouter);
   app.use(errorMiddleware);
 
   return app;

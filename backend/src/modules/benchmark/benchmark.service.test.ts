@@ -12,5 +12,9 @@ test("BenchmarkService compares prompt_only and rag modes", async () => {
   assert.equal(result.rag.total, 18);
   assert.ok(Array.isArray(result.prompt_only.results));
   assert.ok(Array.isArray(result.rag.results));
+  assert.equal(result.rag_context.mode, "rag_context");
+  assert.equal(result.research.mode, "research");
+  assert.ok(Array.isArray(result.research.results));
   assert.ok(result.rag.accuracy > result.prompt_only.accuracy);
+  assert.ok(result.research.accuracy >= result.rag.accuracy);
 });

@@ -3,7 +3,7 @@ import { prisma } from "../../config/prisma.js";
 export class EvaluationsRepository {
   async createRun(params: {
     name: string;
-    mode: "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT";
+    mode: "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT" | "RESEARCH";
     datasetName: string;
   }) {
     return prisma.experimentRun.create({

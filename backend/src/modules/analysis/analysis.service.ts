@@ -1,8 +1,19 @@
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
-import { GeminiService } from "../../services/gemini.service.js";
+import { GeminiService, type GeminiGroundedAnalysisResult } from "../../services/gemini.service.js";
+import type { GroundingProvider } from "../../services/grounding/grounding-provider.js";
+import { NoopGroundingProvider } from "../../services/grounding/noop-grounding.provider.js";
+import { SerperGroundingProvider } from "../../services/grounding/serper-grounding.provider.js";
+import { createEmptyGroundingMetadata } from "../../services/grounding/grounding-utils.js";
 import { analyzeMessageContent, isLikelySmallTalk, type AnalysisOutput } from "../messages/message.analysis.js";
-import type { ChatRequestMode, GeminiFallbackReason, ContextSnapshot, RetrievalSnapshot, TrustAssessment } from "./analysis.types.js";
+import type {
+  ChatRequestMode,
+  GeminiFallbackReason,
+  ContextSnapshot,
+  GroundingMetadata,
+  RetrievalSnapshot,
+  TrustAssessment,
+} from "./analysis.types.js";
 import { AdaptivePromptService } from "./adaptive-prompt.service.js";
 import { isChatMessageSender, toAnalysisMode } from "./analysis.types.js";
 
@@ -72,9 +83,16 @@ function assessTrust(retrieval: RetrievalSnapshot): TrustAssessment {
   };
 }
 
+function isGroundedAnalysisResult(value: unknown): value is GeminiGroundedAnalysisResult {
+  return typeof value === "object" && value !== null && "grounding" in value;
+}
+
 export class AnalysisService {
   constructor(
     private readonly geminiService: GeminiService,
+    private readonly groundingProvider: GroundingProvider = env.GROUNDING_PROVIDER === "serper"
+      ? new SerperGroundingProvider()
+      : new NoopGroundingProvider(),
     private readonly adaptivePromptService: AdaptivePromptService = new AdaptivePromptService(),
   ) {}
 
@@ -88,7 +106,10 @@ export class AnalysisService {
     retrieval: RetrievalSnapshot;
   }) {
     const isSmallTalk = isLikelySmallTalk(params.content);
-    const effectiveMode: ChatRequestMode = isSmallTalk ? "prompt_only" : params.mode;
+    const effectiveMode: ChatRequestMode =
+      params.mode === "auto"
+        ? (isSmallTalk ? "prompt_only" : "rag")
+        : params.mode;
     const analysisMode = toAnalysisMode(effectiveMode);
     const promptDecision = this.adaptivePromptService.decide({
       mode: effectiveMode,
@@ -104,6 +125,11 @@ export class AnalysisService {
     let modelName = "local-rule-engine-v1";
     let providerName = "internal";
     let fallbackReason: GeminiFallbackReason = null;
+    let grounding: GroundingMetadata = createEmptyGroundingMetadata();
+    const shouldUseGrounding =
+      env.ENABLE_WEB_GROUNDING &&
+      (effectiveMode === "rag_context" || effectiveMode === "research") &&
+      !isSmallTalk;
 
     if (this.geminiService.isConfigured && isSmallTalk) {
       try {
@@ -137,7 +163,7 @@ export class AnalysisService {
       }
     } else if (this.geminiService.isConfigured) {
       try {
-        analysis = await this.geminiService.analyzeMessage({
+        const providerInput = {
           conversationId: params.conversationId,
           content: params.content,
           mode: analysisMode,
@@ -150,9 +176,52 @@ export class AnalysisService {
             effectiveMode === "rag_context" ? 3 : 2,
           ),
           retrievedEvidence: params.retrieval.retrievedEvidence,
-        });
-        modelName = env.GEMINI_MODEL;
+        };
+        let providerResult;
+        if (shouldUseGrounding) {
+          try {
+            grounding = await this.groundingProvider.search({
+              ...providerInput,
+              mode: analysisMode,
+            });
+            providerResult = await this.geminiService.analyzeMessageWithExternalGrounding({
+              ...providerInput,
+              groundingMetadata: grounding,
+            });
+          } catch (groundingError) {
+            logger.warn(
+              {
+                conversationId: params.conversationId ?? null,
+                mode: params.mode,
+                effectiveMode,
+                groundingProvider: this.groundingProvider.name,
+                errorMessage: groundingError instanceof Error ? groundingError.message : String(groundingError),
+              },
+              "Serper grounded analysis failed, retrying with standard Gemini analysis",
+            );
+            providerResult = await this.geminiService.analyzeMessage(providerInput);
+          }
+        } else {
+          providerResult = await this.geminiService.analyzeMessage(providerInput);
+        }
+        analysis = providerResult;
+        modelName = shouldUseGrounding && env.GEMINI_RESEARCH_MODEL ? env.GEMINI_RESEARCH_MODEL : env.GEMINI_MODEL;
         providerName = "google";
+        if (shouldUseGrounding && isGroundedAnalysisResult(providerResult)) {
+          grounding = providerResult.grounding;
+          logger.info(
+            {
+              conversationId: params.conversationId ?? null,
+              mode: params.mode,
+              effectiveMode,
+              groundingProvider: grounding.provider,
+              grounded: providerResult.grounding.used,
+              sourceCount: providerResult.grounding.sources.length,
+              webSearchQueries: providerResult.grounding.searchQueries,
+            },
+            "Grounded analysis completed",
+          );
+        }
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         if (errorMessage.includes("timed out")) {
@@ -172,6 +241,7 @@ export class AnalysisService {
             effectiveMode,
             promptProfile: promptDecision.profile,
             evidenceStrength: trustAssessment.evidenceStrength,
+            groundedAttempted: shouldUseGrounding,
             fallbackReason,
             errorMessage,
           },
@@ -218,6 +288,7 @@ export class AnalysisService {
       effectiveMode,
       promptDecision,
       trustAssessment,
+      grounding,
       fallbackReason,
       modelName,
       providerName,
@@ -265,6 +336,7 @@ export class AnalysisService {
         retrievalCount: params.retrieval.retrievedChunks.length,
         model: result.modelName,
         latencyMs: result.latencyMs,
+        grounding: result.grounding,
       },
     };
   }

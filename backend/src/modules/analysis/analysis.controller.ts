@@ -4,17 +4,13 @@ import { analysisPreviewSchema } from "./analysis.validation.js";
 
 type AnalysisControllerService = {
   preview: (
-    userId: string,
-    payload: { content: string; mode: "prompt_only" | "rag" | "rag_context"; conversationId?: string },
+    userId: string | null,
+    payload: { content: string; mode: "auto" | "prompt_only" | "rag" | "rag_context" | "research"; conversationId?: string },
   ) => Promise<unknown>;
 };
 
-function getUserId(req: Request) {
-  if (!req.user?.id) {
-    throw new Error("Authenticated user is missing");
-  }
-
-  return req.user.id;
+function getOptionalUserId(req: Request) {
+  return req.user?.id ?? null;
 }
 
 export class AnalysisController {
@@ -22,7 +18,7 @@ export class AnalysisController {
 
   preview = async (req: Request, res: Response) => {
     const body = analysisPreviewSchema.parse(req.body);
-    const result = await this.service.preview(getUserId(req), body);
+    const result = await this.service.preview(getOptionalUserId(req), body);
     return sendSuccess(res, result);
   };
 }

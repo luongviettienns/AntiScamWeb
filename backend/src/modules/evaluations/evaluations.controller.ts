@@ -3,7 +3,9 @@ import { sendSuccess } from "../../utils/api-response.js";
 import { createEvaluationRunSchema } from "./evaluations.validation.js";
 
 type EvaluationsControllerService = {
-  createRun: (payload: { name: string; mode: "prompt_only" | "rag" | "rag_context"; datasetName: string }) => Promise<unknown>;
+  createRun: (
+    payload: { name: string; mode: "prompt_only" | "rag" | "rag_context" | "research"; datasetName: string },
+  ) => Promise<unknown>;
   listResults: () => Promise<unknown>;
 };
 

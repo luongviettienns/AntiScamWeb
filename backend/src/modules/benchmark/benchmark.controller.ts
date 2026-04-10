@@ -3,7 +3,7 @@ import { sendSuccess } from "../../utils/api-response.js";
 import { benchmarkRequestSchema } from "./benchmark.validation.js";
 
 type BenchmarkControllerService = {
-  testMode: (mode: "prompt_only" | "rag") => Promise<unknown>;
+  testMode: (mode: "prompt_only" | "rag" | "rag_context" | "research") => Promise<unknown>;
   runBenchmark: () => Promise<unknown>;
 };
 

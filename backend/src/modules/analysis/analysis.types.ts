@@ -1,12 +1,33 @@
 import type { RetrievedChunk } from "../messages/message.repository.js";
 
-export type ChatRequestMode = "prompt_only" | "rag" | "rag_context";
+export type ChatRequestMode = "auto" | "prompt_only" | "rag" | "rag_context" | "research";
 export type ChatMessageSender = "USER" | "ASSISTANT";
-export type AnalysisMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT";
+export type AnalysisMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT" | "RESEARCH";
 export type PromptInteractionType = "small_talk" | "suspicious_check" | "follow_up" | "ambiguous_case";
 export type PromptRiskPosture = "conservative" | "balanced" | "urgent";
 export type PromptEvidencePolicy = "strict" | "normal" | "fallback";
 export type PromptResponseDepth = "brief" | "standard" | "detailed";
+
+export type GroundingSourceType = "OFFICIAL" | "NEWS" | "COMMUNITY";
+export type GroundingProviderName = "serper" | "google_native";
+
+export type GroundingSource = {
+  title: string;
+  sourceName: string | null;
+  sourceUrl: string | null;
+  excerpt: string;
+  trustScore: number | null;
+  sourceType: GroundingSourceType;
+  searchQuery: string | null;
+  grounded: boolean;
+};
+
+export type GroundingMetadata = {
+  used: boolean;
+  provider: GroundingProviderName | null;
+  searchQueries: string[];
+  sources: GroundingSource[];
+};
 
 export type RetrievedEvidenceItem = {
   title: string;
@@ -64,6 +85,7 @@ export type GeminiFallbackReason =
 export function toAnalysisMode(mode: ChatRequestMode): AnalysisMode {
   if (mode === "rag") return "RAG";
   if (mode === "rag_context") return "RAG_CONTEXT";
+  if (mode === "research") return "RESEARCH";
   return "PROMPT_ONLY";
 }
 

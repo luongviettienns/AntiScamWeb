@@ -34,6 +34,7 @@ enum AnalysisMode {
   PROMPT_ONLY
   RAG
   RAG_CONTEXT
+  RESEARCH
 }
 
 enum RiskLevel {
@@ -56,6 +57,12 @@ enum KnowledgeStatus {
   ARCHIVED
 }
 
+enum ReportStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum ExperimentRunStatus {
   PENDING
   RUNNING
@@ -64,17 +71,20 @@ enum ExperimentRunStatus {
 }
 
 model User {
-  id            String         @id @default(cuid())
-  name          String         @db.VarChar(120)
-  email         String         @unique @db.VarChar(191)
-  passwordHash  String         @map("password_hash") @db.VarChar(255)
-  role          UserRole       @default(USER)
-  status        UserStatus     @default(ACTIVE)
-  lastLoginAt   DateTime?      @map("last_login_at")
-  createdAt     DateTime       @default(now()) @map("created_at")
-  updatedAt     DateTime       @updatedAt @map("updated_at")
-  conversations Conversation[]
-  refreshTokens RefreshToken[]
+  id                   String              @id @default(cuid())
+  name                 String              @db.VarChar(120)
+  email                String              @unique @db.VarChar(191)
+  passwordHash         String              @map("password_hash") @db.VarChar(255)
+  role                 UserRole            @default(USER)
+  status               UserStatus          @default(ACTIVE)
+  lastLoginAt          DateTime?           @map("last_login_at")
+  createdAt            DateTime            @default(now()) @map("created_at")
+  updatedAt            DateTime            @updatedAt @map("updated_at")
+  conversations        Conversation[]
+  refreshTokens        RefreshToken[]
+  submittedScamReports ScamPhoneReport[]   @relation("SubmittedScamReports")
+  reviewedScamReports  ScamPhoneReport[]   @relation("ReviewedScamReports")
+  approvedScamPhones   ApprovedScamPhone[] @relation("ApprovedScamPhones")
 
   @@map("users")
 }
@@ -164,20 +174,21 @@ model AnalysisResult {
 }
 
 model KnowledgeDocument {
-  id           String            @id @default(cuid())
-  title        String            @db.VarChar(255)
-  sourceType   KnowledgeSourceType @map("source_type")
-  sourceName   String?           @map("source_name") @db.VarChar(191)
-  sourceUrl    String?           @map("source_url") @db.VarChar(500)
-  category     String            @db.VarChar(120)
-  contentRaw   String            @map("content_raw") @db.LongText
-  trustScore   Decimal           @map("trust_score") @db.Decimal(4, 2)
-  language     String            @default("vi") @db.VarChar(10)
-  status       KnowledgeStatus   @default(ACTIVE)
-  publishedAt  DateTime?         @map("published_at")
-  createdAt    DateTime          @default(now()) @map("created_at")
-  updatedAt    DateTime          @updatedAt @map("updated_at")
-  chunks       KnowledgeChunk[]
+  id                 String            @id @default(cuid())
+  title              String            @db.VarChar(255)
+  sourceType         KnowledgeSourceType @map("source_type")
+  sourceName         String?           @map("source_name") @db.VarChar(191)
+  sourceUrl          String?           @map("source_url") @db.VarChar(500)
+  category           String            @db.VarChar(120)
+  contentRaw         String            @map("content_raw") @db.LongText
+  trustScore         Decimal           @map("trust_score") @db.Decimal(4, 2)
+  language           String            @default("vi") @db.VarChar(10)
+  status             KnowledgeStatus   @default(ACTIVE)
+  publishedAt        DateTime?         @map("published_at")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+  chunks             KnowledgeChunk[]
+  approvedScamPhone  ApprovedScamPhone?
 
   @@index([sourceType, category])
   @@index([status, publishedAt])
@@ -199,6 +210,55 @@ model KnowledgeChunk {
   @@unique([documentId, chunkIndex])
   @@index([vectorRef])
   @@map("knowledge_chunks")
+}
+
+model ApprovedScamPhone {
+  id                 String            @id @default(cuid())
+  normalizedPhone    String            @unique @map("normalized_phone") @db.VarChar(32)
+  displayPhoneNumber String            @map("display_phone_number") @db.VarChar(32)
+  primaryScamTactic  String            @map("primary_scam_tactic") @db.VarChar(255)
+  moderationSummary  String?           @map("moderation_summary") @db.Text
+  latestReportId     String?           @unique @map("latest_report_id")
+  approvedByUserId   String            @map("approved_by_user_id")
+  knowledgeDocumentId String?           @unique @map("knowledge_document_id")
+  firstApprovedAt    DateTime          @default(now()) @map("first_approved_at")
+  lastApprovedAt     DateTime          @default(now()) @map("last_approved_at")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+  approvedBy         User              @relation("ApprovedScamPhones", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  reports            ScamPhoneReport[]
+  latestReport       ScamPhoneReport?  @relation("LatestApprovedReport", fields: [latestReportId], references: [id], onDelete: SetNull)
+  knowledgeDocument  KnowledgeDocument? @relation(fields: [knowledgeDocumentId], references: [id], onDelete: SetNull)
+
+  @@index([approvedByUserId])
+  @@map("approved_scam_phones")
+}
+
+model ScamPhoneReport {
+  id                String             @id @default(cuid())
+  reporterUserId    String             @map("reporter_user_id")
+  rawPhoneNumber    String             @map("raw_phone_number") @db.VarChar(64)
+  normalizedPhone   String             @map("normalized_phone") @db.VarChar(32)
+  scamTactic        String             @map("scam_tactic") @db.VarChar(255)
+  details           String?            @db.Text
+  status            ReportStatus       @default(PENDING)
+  reviewedByUserId  String?            @map("reviewed_by_user_id")
+  reviewNote        String?            @map("review_note") @db.Text
+  reviewedAt        DateTime?          @map("reviewed_at")
+  approvedPhoneId   String?            @map("approved_phone_id")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+  reporter          User               @relation("SubmittedScamReports", fields: [reporterUserId], references: [id], onDelete: Cascade)
+  reviewedBy        User?              @relation("ReviewedScamReports", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  approvedPhone     ApprovedScamPhone? @relation(fields: [approvedPhoneId], references: [id], onDelete: SetNull)
+  latestApprovedFor ApprovedScamPhone? @relation("LatestApprovedReport")
+
+  @@index([reporterUserId, createdAt])
+  @@index([normalizedPhone])
+  @@index([status, createdAt])
+  @@index([reviewedByUserId])
+  @@index([approvedPhoneId])
+  @@map("scam_phone_reports")
 }
 
 model RetrievalLog {

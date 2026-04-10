@@ -196,10 +196,16 @@ Request:
 ```json
 {
   "content": "Họ bảo tôi chuyển khoản trước để giữ chỗ nhận quà",
-  "mode": "rag_context",
+  "mode": "research",
   "attachments": []
 }
 ```
+
+`mode` hiện hỗ trợ:
+- `prompt_only`
+- `rag`
+- `rag_context`
+- `research`
 
 Response:
 ```json
@@ -241,7 +247,26 @@ Response:
     "usage": {
       "retrievalCount": 3,
       "model": "gemini-3-flash-preview",
-      "latencyMs": 1840
+      "latencyMs": 1840,
+      "grounding": {
+        "used": true,
+        "provider": "serper",
+        "searchQueries": [
+          "xac minh giao dich bat thuong"
+        ],
+        "sources": [
+          {
+            "title": "Cảnh báo giả mạo ngân hàng",
+            "sourceName": "sbv.gov.vn",
+            "sourceUrl": "https://www.sbv.gov.vn/canh-bao",
+            "excerpt": "Nguồn được grounding từ truy vấn Serper.",
+            "trustScore": 0.92,
+            "sourceType": "OFFICIAL",
+            "searchQuery": "xac minh giao dich bat thuong",
+            "grounded": true
+          }
+        ]
+      }
     }
   }
 }
@@ -265,8 +290,55 @@ Response:
         "senderType": "ASSISTANT",
         "content": "Tình huống này có mức rủi ro cao...",
         "analysis": {
+          "summary": "Tình huống có dấu hiệu yêu cầu chuyển tiền trước và cần dừng thao tác ngay.",
           "riskLevel": "HIGH",
-          "riskScore": 89
+          "riskScore": 89,
+          "confidenceNote": "Đã đối chiếu thêm nguồn web đáng tin cậy.",
+          "suspiciousSigns": [
+            "Yêu cầu chuyển tiền trước"
+          ],
+          "evidence": [
+            {
+              "title": "Cảnh báo giả mạo ngân hàng",
+              "sourceName": "sbv.gov.vn",
+              "sourceUrl": "https://www.sbv.gov.vn/canh-bao",
+              "excerpt": "Nguồn được grounding từ truy vấn Serper.",
+              "trustScore": 0.92,
+              "sourceType": "OFFICIAL",
+              "searchQuery": "xac minh giao dich bat thuong",
+              "grounded": true
+            }
+          ],
+          "recommendations": [
+            "Không chuyển tiền"
+          ],
+          "followUpQuestions": [
+            "Bạn đã chuyển tiền chưa?"
+          ]
+        },
+        "usage": {
+          "retrievalCount": 3,
+          "model": "gemini-3-flash-preview",
+          "latencyMs": 1840,
+          "grounding": {
+            "used": true,
+            "provider": "serper",
+            "searchQueries": [
+              "xac minh giao dich bat thuong"
+            ],
+            "sources": [
+              {
+                "title": "Cảnh báo giả mạo ngân hàng",
+                "sourceName": "sbv.gov.vn",
+                "sourceUrl": "https://www.sbv.gov.vn/canh-bao",
+                "excerpt": "Nguồn được grounding từ truy vấn Serper.",
+                "trustScore": 0.92,
+                "sourceType": "OFFICIAL",
+                "searchQuery": "xac minh giao dich bat thuong",
+                "grounded": true
+              }
+            ]
+          }
         },
         "createdAt": "2026-04-02T22:01:04.000Z"
       }
@@ -288,7 +360,7 @@ Request:
 ```json
 {
   "content": "Tôi nhận được link xác minh tài khoản ngân hàng",
-  "mode": "rag",
+  "mode": "research",
   "conversationId": "conv_001"
 }
 ```
@@ -299,8 +371,19 @@ Response:
   "success": true,
   "data": {
     "promptPreview": {
-      "system": "system prompt text",
-      "context": [],
+      "mode": "RESEARCH",
+      "profile": {
+        "interactionType": "suspicious_check",
+        "riskPosture": "urgent",
+        "evidencePolicy": "normal",
+        "responseDepth": "detailed"
+      },
+      "adaptationReasons": [
+        "Using research mode, so prompt can use deeper context and richer explanations."
+      ],
+      "conversationSummary": null,
+      "activeTopic": null,
+      "recentMessages": [],
       "evidence": []
     },
     "analysis": {
@@ -308,10 +391,40 @@ Response:
       "riskLevel": "HIGH",
       "riskScore": 92,
       "confidenceNote": "Kết luận này dựa trên pattern phổ biến và evidence truy hồi được.",
+      "trustAssessment": {
+        "evidenceStrength": "strong",
+        "analysisTrustScore": 0.91,
+        "trustExplanation": "Evidence trust is high, so the analysis can give clearer safety guidance."
+      },
+      "fallbackReason": null,
       "suspiciousSigns": [],
       "evidence": [],
       "recommendations": [],
       "followUpQuestions": []
+    },
+    "usage": {
+      "retrievalCount": 1,
+      "model": "gemini-3-flash-preview",
+      "latencyMs": 1200,
+      "grounding": {
+        "used": true,
+        "provider": "serper",
+        "searchQueries": [
+          "canh bao gia mao ngan hang"
+        ],
+        "sources": [
+          {
+            "title": "Cảnh báo giả mạo ngân hàng",
+            "sourceName": "sbv.gov.vn",
+            "sourceUrl": "https://www.sbv.gov.vn/canh-bao",
+            "excerpt": "Nguồn được grounding từ truy vấn: canh bao gia mao ngan hang",
+            "trustScore": 0.92,
+            "sourceType": "OFFICIAL",
+            "searchQuery": "canh bao gia mao ngan hang",
+            "grounded": true
+          }
+        ]
+      }
     }
   }
 }

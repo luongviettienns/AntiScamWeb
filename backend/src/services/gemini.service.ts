@@ -2,10 +2,19 @@ import { GoogleGenAI } from "@google/genai";
 import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
 import { AppError } from "../utils/app-error.js";
-import type { GeminiFallbackReason, PromptProfile } from "../modules/analysis/analysis.types.js";
+import type {
+  GeminiFallbackReason,
+  GroundingMetadata,
+  GroundingSource,
+  PromptProfile,
+} from "../modules/analysis/analysis.types.js";
+import {
+  createGroundingMetadata,
+  normalizeGoogleGroundingSources,
+} from "./grounding/grounding-utils.js";
 
 type RiskLevel = "LOW" | "MEDIUM" | "HIGH";
-type PromptMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT";
+type PromptMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT" | "RESEARCH";
 type GeminiResponseMode = "CHAT" | "ANALYSIS";
 
 export type GeminiAnalysisResult = {
@@ -41,11 +50,16 @@ export type GeminiAnalysisInput = {
     trustScore?: number | null;
     excerpt: string;
   }>;
+  groundingMetadata?: GroundingMetadata | null;
 };
 
 export type GeminiChatResult = {
   assistantContent: string;
   activeTopic: string | null;
+};
+
+export type GeminiGroundedAnalysisResult = GeminiAnalysisResult & {
+  grounding: GroundingMetadata;
 };
 
 export type GeminiErrorContext = {
@@ -117,6 +131,26 @@ function formatRetrievedEvidence(
     .join("\n");
 }
 
+function formatExternalGrounding(
+  groundingMetadata?: GroundingMetadata | null,
+) {
+  if (!groundingMetadata?.used || groundingMetadata.sources.length === 0) {
+    return "Không có nguồn web grounding bên ngoài.";
+  }
+
+  return groundingMetadata.sources
+    .map((item, index) =>
+      [
+        `${index + 1}. Tiêu đề: ${item.title}`,
+        `   Nguồn: ${item.sourceName ?? "Không rõ"}${item.sourceUrl ? ` (${item.sourceUrl})` : ""}`,
+        `   Loại nguồn: ${item.sourceType}`,
+        `   Truy vấn: ${item.searchQuery ?? "Không rõ"}`,
+        `   Trích đoạn: ${item.excerpt.slice(0, 220)}`,
+      ].join("\n"),
+    )
+    .join("\n");
+}
+
 function buildPromptContext(input: GeminiAnalysisInput) {
   const compactSummary = input.conversationSummary?.slice(0, 180) ?? "Chưa có";
   return [
@@ -130,6 +164,9 @@ function buildPromptContext(input: GeminiAnalysisInput) {
     "",
     "Evidence truy hồi:",
     formatRetrievedEvidence(input.retrievedEvidence),
+    "",
+    "Nguồn web grounding:",
+    formatExternalGrounding(input.groundingMetadata),
     "",
     "Nội dung người dùng vừa gửi:",
     input.content,
@@ -473,5 +510,116 @@ export class GeminiService {
       activeTopic: parsed.activeTopic ?? null,
       assistantContent: [summary, ...recommendations, ...followUpQuestions.slice(0, 1)].join(" ").trim(),
     });
+  }
+
+  async analyzeMessageWithGrounding(input: GeminiAnalysisInput): Promise<GeminiGroundedAnalysisResult> {
+    if (!this.client) {
+      throw new AppError(503, "AI_PROVIDER_ERROR", "Gemini service is not configured");
+    }
+
+    const prompt = buildPrompt("ANALYSIS", input);
+    const model = env.GEMINI_RESEARCH_MODEL || env.GEMINI_MODEL;
+
+    const response = await this.withRetry(
+      "analyzeMessageWithGrounding",
+      {
+        model,
+        promptLength: prompt.length,
+        recentMessagesCount: input.recentMessages?.length ?? 0,
+        retrievedEvidenceCount: input.retrievedEvidence?.length ?? 0,
+      },
+      async () => {
+        return this.client!.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            tools: [{ googleSearch: {} }],
+          },
+        });
+      },
+    );
+
+    const text = (response.text ?? "").trim();
+    const jsonText = sanitizeJsonText(this.extractJson(text));
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (error) {
+      logger.error(
+        {
+          model,
+          promptLength: prompt.length,
+          recentMessagesCount: input.recentMessages?.length ?? 0,
+          retrievedEvidenceCount: input.retrievedEvidence?.length ?? 0,
+          errorMessage: error instanceof Error ? error.message : String(error),
+          rawTextPreview: text.slice(0, 500),
+        },
+        "Gemini grounded analysis returned non-JSON response",
+      );
+      throw new AppError(502, "AI_PROVIDER_ERROR", "Gemini returned invalid JSON");
+    }
+
+    const grounding = normalizeGoogleGroundingSources(response.candidates?.[0]?.groundingMetadata ?? null);
+    const riskLevel = normalizeRiskLevel(parsed.riskLevel ?? "MEDIUM");
+    const riskScore = clampRiskScore(parsed.riskScore);
+    const summary = parsed.summary?.trim() || "Cần thêm dữ liệu để đưa ra kết luận rõ ràng.";
+    const recommendations = normalizeStringArray(parsed.recommendations);
+    const followUpQuestions = normalizeStringArray(parsed.followUpQuestions);
+    const modelEvidence = normalizeEvidence(parsed.evidence);
+    const mergedEvidence = [
+      ...grounding.sources,
+      ...modelEvidence.filter((item) => {
+        const title = typeof item.title === "string" ? item.title : null;
+        const sourceUrl = typeof item.sourceUrl === "string" ? item.sourceUrl : null;
+        return !grounding.sources.some((source) => source.title === title && source.sourceUrl === sourceUrl);
+      }),
+    ];
+
+    const normalized = normalizeLowRiskResult({
+      summary,
+      riskLevel,
+      riskScore,
+      confidenceNote:
+        parsed.confidenceNote?.trim() ||
+        "Kết quả được sinh từ Gemini API với Google Search grounding để tăng khả năng kiểm chứng nguồn.",
+      suspiciousSigns: normalizeStringArray(parsed.suspiciousSigns),
+      evidence: mergedEvidence,
+      recommendations,
+      followUpQuestions,
+      activeTopic: parsed.activeTopic ?? null,
+      assistantContent: [summary, ...recommendations, ...followUpQuestions.slice(0, 1)].join(" ").trim(),
+    });
+
+    return {
+      ...normalized,
+      grounding: createGroundingMetadata("google_native", grounding.searchQueries, grounding.sources),
+    };
+  }
+
+  async analyzeMessageWithExternalGrounding(input: GeminiAnalysisInput): Promise<GeminiGroundedAnalysisResult> {
+    const result = await this.analyzeMessage(input);
+    const grounding = input.groundingMetadata ?? {
+      used: false,
+      provider: null,
+      searchQueries: [],
+      sources: [] as GroundingSource[],
+    };
+
+    const mergedEvidence = [
+      ...grounding.sources,
+      ...result.evidence.filter((item) => {
+        const title = typeof item.title === "string" ? item.title : null;
+        const sourceUrl = typeof item.sourceUrl === "string" ? item.sourceUrl : null;
+        return !grounding.sources.some((source) => source.title === title && source.sourceUrl === sourceUrl);
+      }),
+    ];
+
+    return {
+      ...result,
+      evidence: mergedEvidence,
+      grounding,
+    };
   }
 }

@@ -10,6 +10,8 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS experiment_results;
 DROP TABLE IF EXISTS experiment_runs;
 DROP TABLE IF EXISTS retrieval_logs;
+DROP TABLE IF EXISTS scam_phone_reports;
+DROP TABLE IF EXISTS approved_scam_phones;
 DROP TABLE IF EXISTS knowledge_chunks;
 DROP TABLE IF EXISTS knowledge_documents;
 DROP TABLE IF EXISTS analysis_results;
@@ -86,7 +88,7 @@ CREATE TABLE analysis_results (
   conversation_id VARCHAR(191) NOT NULL,
   user_message_id VARCHAR(191) NOT NULL,
   assistant_message_id VARCHAR(191) NOT NULL,
-  mode ENUM('PROMPT_ONLY', 'RAG', 'RAG_CONTEXT') NOT NULL,
+  mode ENUM('PROMPT_ONLY', 'RAG', 'RAG_CONTEXT', 'RESEARCH') NOT NULL,
   risk_level ENUM('LOW', 'MEDIUM', 'HIGH') NOT NULL,
   risk_score INT NOT NULL,
   confidence_note TEXT NULL,
@@ -153,6 +155,63 @@ CREATE TABLE knowledge_chunks (
   INDEX idx_knowledge_chunks_vector_ref (vector_ref)
 ) ENGINE=InnoDB;
 
+CREATE TABLE approved_scam_phones (
+  id VARCHAR(191) PRIMARY KEY,
+  normalized_phone VARCHAR(32) NOT NULL UNIQUE,
+  display_phone_number VARCHAR(32) NOT NULL,
+  primary_scam_tactic VARCHAR(255) NOT NULL,
+  moderation_summary TEXT NULL,
+  latest_report_id VARCHAR(191) NULL UNIQUE,
+  approved_by_user_id VARCHAR(191) NOT NULL,
+  knowledge_document_id VARCHAR(191) NULL UNIQUE,
+  first_approved_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_approved_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_approved_scam_phones_user
+    FOREIGN KEY (approved_by_user_id) REFERENCES users(id)
+    ON DELETE RESTRICT,
+  CONSTRAINT fk_approved_scam_phones_knowledge_document
+    FOREIGN KEY (knowledge_document_id) REFERENCES knowledge_documents(id)
+    ON DELETE SET NULL,
+  INDEX idx_approved_scam_phones_user_id (approved_by_user_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE scam_phone_reports (
+  id VARCHAR(191) PRIMARY KEY,
+  reporter_user_id VARCHAR(191) NOT NULL,
+  raw_phone_number VARCHAR(64) NOT NULL,
+  normalized_phone VARCHAR(32) NOT NULL,
+  scam_tactic VARCHAR(255) NOT NULL,
+  details TEXT NULL,
+  status ENUM('PENDING', 'APPROVED', 'REJECTED') NOT NULL DEFAULT 'PENDING',
+  reviewed_by_user_id VARCHAR(191) NULL,
+  review_note TEXT NULL,
+  reviewed_at DATETIME NULL,
+  approved_phone_id VARCHAR(191) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_scam_phone_reports_reporter
+    FOREIGN KEY (reporter_user_id) REFERENCES users(id)
+    ON DELETE CASCADE,
+  CONSTRAINT fk_scam_phone_reports_reviewer
+    FOREIGN KEY (reviewed_by_user_id) REFERENCES users(id)
+    ON DELETE SET NULL,
+  CONSTRAINT fk_scam_phone_reports_approved_phone
+    FOREIGN KEY (approved_phone_id) REFERENCES approved_scam_phones(id)
+    ON DELETE SET NULL,
+  INDEX idx_scam_phone_reports_reporter_created (reporter_user_id, created_at),
+  INDEX idx_scam_phone_reports_normalized_phone (normalized_phone),
+  INDEX idx_scam_phone_reports_status_created (status, created_at),
+  INDEX idx_scam_phone_reports_reviewer_id (reviewed_by_user_id),
+  INDEX idx_scam_phone_reports_approved_phone_id (approved_phone_id)
+) ENGINE=InnoDB;
+
+ALTER TABLE approved_scam_phones
+  ADD CONSTRAINT fk_approved_scam_phones_latest_report
+  FOREIGN KEY (latest_report_id) REFERENCES scam_phone_reports(id)
+  ON DELETE SET NULL;
+
 CREATE TABLE retrieval_logs (
   id VARCHAR(191) PRIMARY KEY,
   conversation_id VARCHAR(191) NULL,
@@ -175,7 +234,7 @@ CREATE TABLE retrieval_logs (
 CREATE TABLE experiment_runs (
   id VARCHAR(191) PRIMARY KEY,
   name VARCHAR(191) NOT NULL,
-  mode ENUM('PROMPT_ONLY', 'RAG', 'RAG_CONTEXT') NOT NULL,
+  mode ENUM('PROMPT_ONLY', 'RAG', 'RAG_CONTEXT', 'RESEARCH') NOT NULL,
   dataset_name VARCHAR(191) NOT NULL,
   status ENUM('PENDING', 'RUNNING', 'COMPLETED', 'FAILED') NOT NULL DEFAULT 'PENDING',
   started_at DATETIME NULL,

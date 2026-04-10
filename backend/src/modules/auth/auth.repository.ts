@@ -63,4 +63,28 @@ export class AuthRepository {
       },
     });
   }
+
+  async findActiveRefreshTokenByHash(tokenHash: string) {
+    return prisma.refreshToken.findFirst({
+      where: {
+        tokenHash,
+        revokedAt: null,
+      },
+      include: {
+        user: true,
+      },
+    });
+  }
+
+  async revokeRefreshTokenByHash(tokenHash: string) {
+    return prisma.refreshToken.updateMany({
+      where: {
+        tokenHash,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
+  }
 }

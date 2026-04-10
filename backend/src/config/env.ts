@@ -30,6 +30,20 @@ const envSchema = z.object({
   GEMINI_MAX_RETRIES: z.coerce.number().default(2),
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_MODEL: z.string().default("gemini-3-flash-preview"),
+  ENABLE_WEB_GROUNDING: z
+    .string()
+    .optional()
+    .transform((value) => value === "true"),
+  GROUNDING_PROVIDER: z.enum(["serper", "google_native"]).default("serper"),
+  SERPER_API_KEY: z.string().default(""),
+  SERPER_SEARCH_TIMEOUT_MS: z.coerce.number().default(10_000),
+  SERPER_MAX_RESULTS: z.coerce.number().int().min(1).max(10).default(5),
+  ENABLE_GOOGLE_GROUNDING: z
+    .string()
+    .optional()
+    .transform((value) => value === "true"),
+  GEMINI_RESEARCH_MODEL: z.string().default(""),
+  RESEARCH_MAX_SOURCES: z.coerce.number().int().min(1).max(10).default(5),
 });
 
 export const env = envSchema.parse(process.env);

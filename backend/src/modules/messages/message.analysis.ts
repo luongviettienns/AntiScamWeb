@@ -1,4 +1,4 @@
-type AnalysisMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT";
+type AnalysisMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT" | "RESEARCH";
 type RiskLevel = "LOW" | "MEDIUM" | "HIGH";
 
 export type AnalysisOutput = {
@@ -42,6 +42,40 @@ const conversationalPatterns = [
   "bạn ơi",
 ];
 
+const scamCheckIntentMarkers = [
+  "lua dao",
+  "lừa đảo",
+  "co lua dao khong",
+  "có lừa đảo không",
+  "co phai lua dao khong",
+  "phai lua dao khong",
+  "co an toan khong",
+  "an toan khong",
+  "co uy tin khong",
+  "uy tin khong",
+  "nguy hiem khong",
+  "kiem tra",
+  "kiểm tra",
+  "xac minh",
+  "xác minh",
+  "so dien thoai",
+  "số điện thoại",
+  "sdt",
+  "stk",
+  "tai khoan",
+  "tài khoản",
+  "chuyen tien",
+  "chuyển tiền",
+  "otp",
+  "ma otp",
+  "mã otp",
+  "link",
+  "duong link",
+  "đường link",
+  "website",
+  "url",
+];
+
 function normalizeText(value: string) {
   return value
     .normalize("NFD")
@@ -55,6 +89,7 @@ export function isLikelySmallTalk(content: string) {
   const hasRiskKeyword =
     highRiskPatterns.some((pattern) => normalized.includes(pattern.keyword)) ||
     mediumRiskPatterns.some((pattern) => normalized.includes(pattern.keyword)) ||
+    scamCheckIntentMarkers.some((marker) => normalized.includes(marker)) ||
     /https?:\/\/|www\./i.test(content);
 
   if (hasRiskKeyword) {

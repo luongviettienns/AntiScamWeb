@@ -1,8 +1,9 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
 
 type RiskLevel = "LOW" | "MEDIUM" | "HIGH";
-type AnalysisMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT";
+type AnalysisMode = "PROMPT_ONLY" | "RAG" | "RAG_CONTEXT" | "RESEARCH";
+type InputType = "TEXT" | "URL" | "PHONE" | "MIXED";
 
 export type RetrievedChunk = {
   id: string;
@@ -23,6 +24,17 @@ export type RetrievedChunk = {
 };
 
 type MessageDbClient = PrismaClient | Prisma.TransactionClient;
+const MESSAGE_ORDER_RETRY_LIMIT = 3;
+
+function isMessageOrderConflict(error: unknown) {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002" &&
+    Array.isArray(error.meta?.target) &&
+    error.meta.target.includes("conversation_id") &&
+    error.meta.target.includes("message_order")
+  );
+}
 
 export class MessageRepository {
   async findConversationForUser(conversationId: string, userId: string) {
@@ -72,6 +84,7 @@ export class MessageRepository {
     content: string;
     attachments: object[];
     messageOrder: number;
+    inputType?: InputType;
   }) {
     return prisma.message.create({
       data: {
@@ -79,17 +92,84 @@ export class MessageRepository {
         senderType: "USER",
         content: params.content,
         messageOrder: params.messageOrder,
-        inputType: "TEXT",
+        inputType: params.inputType ?? "TEXT",
         attachments: params.attachments,
       },
     });
   }
 
-  async createAssistantMessage(
-    params: {
+  async createUserMessageWithRetry(params: {
+    conversationId: string;
+    content: string;
+    attachments: object[];
+    inputType?: InputType;
+  }) {
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < MESSAGE_ORDER_RETRY_LIMIT; attempt += 1) {
+      const messageOrder = await this.getNextMessageOrder(params.conversationId);
+
+      try {
+        const message = await this.createUserMessage({
+          ...params,
+          messageOrder,
+        });
+
+        return {
+          message,
+          messageOrder,
+          attempts: attempt + 1,
+        };
+      } catch (error) {
+        if (!isMessageOrderConflict(error) || attempt === MESSAGE_ORDER_RETRY_LIMIT - 1) {
+          throw error;
+        }
+
+        lastError = error;
+      }
+    }
+
+    throw lastError;
+  }
+
+  async createAssistantMessageWithRetry(params: {
     conversationId: string;
     content: string;
     messageOrder: number;
+  }) {
+    let currentOrder = params.messageOrder;
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < MESSAGE_ORDER_RETRY_LIMIT; attempt += 1) {
+      try {
+        const message = await this.createAssistantMessage({
+          ...params,
+          messageOrder: currentOrder,
+        });
+
+        return {
+          message,
+          messageOrder: currentOrder,
+          attempts: attempt + 1,
+        };
+      } catch (error) {
+        if (!isMessageOrderConflict(error) || attempt === MESSAGE_ORDER_RETRY_LIMIT - 1) {
+          throw error;
+        }
+
+        lastError = error;
+        currentOrder = await this.getNextMessageOrder(params.conversationId);
+      }
+    }
+
+    throw lastError;
+  }
+
+  async createAssistantMessage(
+    params: {
+      conversationId: string;
+      content: string;
+      messageOrder: number;
     },
     db: MessageDbClient = prisma,
   ) {
@@ -106,22 +186,22 @@ export class MessageRepository {
 
   async createAnalysisResult(
     params: {
-    conversationId: string;
-    userMessageId: string;
-    assistantMessageId: string;
-    mode: AnalysisMode;
-    riskLevel: RiskLevel;
-    riskScore: number;
-    confidenceNote: string | null;
-    summary: string;
-    suspiciousSigns: string[];
-    evidence: object[];
-    recommendations: string[];
-    followUpQuestions: string[];
-    providerName: string;
-    modelName: string;
-    retrievalCount: number;
-    latencyMs: number;
+      conversationId: string;
+      userMessageId: string;
+      assistantMessageId: string;
+      mode: AnalysisMode;
+      riskLevel: RiskLevel;
+      riskScore: number;
+      confidenceNote: string | null;
+      summary: string;
+      suspiciousSigns: string[];
+      evidence: object[];
+      recommendations: string[];
+      followUpQuestions: string[];
+      providerName: string;
+      modelName: string;
+      retrievalCount: number;
+      latencyMs: number;
     },
     db: MessageDbClient = prisma,
   ) {
@@ -149,11 +229,11 @@ export class MessageRepository {
 
   async updateConversationSnapshot(
     params: {
-    conversationId: string;
-    summary: string;
-    activeTopic: string | null;
-    riskLevel: RiskLevel;
-    riskScore: number;
+      conversationId: string;
+      summary: string;
+      activeTopic: string | null;
+      riskLevel: RiskLevel;
+      riskScore: number;
     },
     db: MessageDbClient = prisma,
   ) {
@@ -280,21 +360,18 @@ export class MessageRepository {
     latencyMs: number;
     activeTopic: string | null;
   }) {
-    return prisma.$transaction(async (tx) => {
-      const assistantMessage = await this.createAssistantMessage(
-        {
-          conversationId: params.conversationId,
-          content: params.assistantContent,
-          messageOrder: params.assistantMessageOrder,
-        },
-        tx,
-      );
+    const createAssistantMessageResult = await this.createAssistantMessageWithRetry({
+      conversationId: params.conversationId,
+      content: params.assistantContent,
+      messageOrder: params.assistantMessageOrder,
+    });
 
-      const analysisResult = await this.createAnalysisResult(
+    const analysisResult = await prisma.$transaction(async (tx) => {
+      const createdAnalysisResult = await this.createAnalysisResult(
         {
           conversationId: params.conversationId,
           userMessageId: params.userMessageId,
-          assistantMessageId: assistantMessage.id,
+          assistantMessageId: createAssistantMessageResult.message.id,
           mode: params.mode,
           riskLevel: params.riskLevel,
           riskScore: params.riskScore,
@@ -323,7 +400,13 @@ export class MessageRepository {
         tx,
       );
 
-      return { assistantMessage, analysisResult };
+      return createdAnalysisResult;
     });
+
+    return {
+      assistantMessage: createAssistantMessageResult.message,
+      assistantMessageOrder: createAssistantMessageResult.messageOrder,
+      analysisResult,
+    };
   }
 }

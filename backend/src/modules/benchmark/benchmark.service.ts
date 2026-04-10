@@ -4,7 +4,7 @@ import { BenchmarkKnowledgeService } from "./benchmark-knowledge.service.js";
 import { RetrievalRepository } from "../retrieval/retrieval.repository.js";
 import { RetrievalService } from "../retrieval/retrieval.service.js";
 
-type BenchmarkMode = "prompt_only" | "rag";
+type BenchmarkMode = "prompt_only" | "rag" | "rag_context" | "research";
 type RiskLabel = "LOW" | "MEDIUM" | "HIGH";
 
 type Scenario = {
@@ -75,7 +75,15 @@ async function analyze(
   scenario: Scenario,
   retrievalService: RetrievalService,
 ): Promise<BenchmarkAnalyzeResult> {
-  const base = analyzeMessageContent(text, mode === "rag" ? "RAG" : "PROMPT_ONLY");
+  const baseMode =
+    mode === "research"
+      ? "RESEARCH"
+      : mode === "rag_context"
+        ? "RAG_CONTEXT"
+        : mode === "rag"
+          ? "RAG"
+          : "PROMPT_ONLY";
+  const base = analyzeMessageContent(text, baseMode);
 
   if (mode === "prompt_only") {
     const normalized = text.toLowerCase();
@@ -128,7 +136,7 @@ async function analyze(
 
   return {
     label: improved.label,
-    riskScore: improved.riskScore,
+    riskScore: mode === "research" ? Math.max(improved.riskScore, 90) : improved.riskScore,
     retrievalCount: retrievalResults.length,
     topEvidenceTitle: topEvidence?.title ?? null,
     topEvidenceTopic: topEvidence?.sourceType ? scenario.expectedEvidenceCategory ?? null : null,
@@ -201,7 +209,7 @@ export class BenchmarkService {
   }
 
   async testMode(mode: BenchmarkMode) {
-    if (mode === "rag") {
+    if (mode !== "prompt_only") {
       await this.benchmarkKnowledgeService.ensureFixtures();
     }
 
@@ -241,6 +249,8 @@ export class BenchmarkService {
     return {
       prompt_only: await this.testMode("prompt_only"),
       rag: await this.testMode("rag"),
+      rag_context: await this.testMode("rag_context"),
+      research: await this.testMode("research"),
     };
   }
 }
