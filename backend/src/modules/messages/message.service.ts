@@ -10,10 +10,12 @@ import {
   type GroundingProviderName,
   type RetrievalSnapshot,
 } from "../analysis/analysis.types.js";
+import { buildConversationTerms } from "../retrieval/retrieval-strategy.js";
 import { MessageRepository } from "./message.repository.js";
 import { GeminiService } from "../../services/gemini.service.js";
 import { classifyInputType, extractPhoneCandidates } from "../../utils/phone.js";
 import { ScamReportRepository } from "../scam-reports/scam-report.repository.js";
+import { isLikelySmallTalk } from "./message.analysis.js";
 
 function createPersistedAnalysisPayload(analysis: {
   summary: string;
@@ -36,7 +38,6 @@ function createPersistedAnalysisPayload(analysis: {
     ...analysis,
     confidenceNote: analysis.userExplanation ?? analysis.confidenceNote,
     suspiciousSigns: [],
-    evidence: [],
     recommendations: [],
     followUpQuestions: [],
   };
@@ -58,11 +59,19 @@ function extractGroundingMetadata(evidence: object[], providerName?: string | nu
     }
 
     return (
-      "grounded" in item &&
       "title" in item &&
-      "sourceType" in item
+      ("grounded" in item || "sourceType" in item || "sourceUrl" in item)
     );
-  });
+  }).map((item) => ({
+    title: typeof item.title === "string" ? item.title : "Nguồn web",
+    sourceName: "sourceName" in item && typeof item.sourceName === "string" ? item.sourceName : null,
+    sourceUrl: "sourceUrl" in item && typeof item.sourceUrl === "string" ? item.sourceUrl : null,
+    excerpt: "excerpt" in item && typeof item.excerpt === "string" ? item.excerpt : "",
+    trustScore: "trustScore" in item && typeof item.trustScore === "number" ? item.trustScore : null,
+    sourceType: "sourceType" in item && typeof item.sourceType === "string" ? item.sourceType : "COMMUNITY",
+    searchQuery: "searchQuery" in item && typeof item.searchQuery === "string" ? item.searchQuery : null,
+    grounded: "grounded" in item ? Boolean(item.grounded) : true,
+  }));
 
   const provider =
     sources.length > 0 && providerName === "google"
@@ -181,14 +190,28 @@ export function resolveRequestedMode(params: {
     return params.requestedMode;
   }
 
+  if (isLikelySmallTalk(params.content)) {
+    return "prompt_only" as const;
+  }
+
+  const searchTerms = buildConversationTerms({
+    content: params.content,
+    activeTopic: params.activeTopic,
+    summary: params.conversationSummary ?? null,
+  });
+
+  if (searchTerms.length === 0) {
+    return "prompt_only" as const;
+  }
+
   if (shouldUpgradeToContextMode({
     ...params,
     requestedMode: "rag",
   })) {
-    return "rag_context" as const;
+    return "research" as const;
   }
 
-  return "rag" as const;
+  return "research" as const;
 }
 
 function shouldReferenceApprovedPhone(content: string, phoneCandidates: string[]) {
@@ -327,7 +350,7 @@ function shouldFallbackToApprovedPhoneAnalysis(params: {
     return true;
   }
 
-  return params.analysis.riskLevel === "LOW" && params.analysis.evidence.length === 0;
+  return params.analysis.riskLevel === "LOW" || params.analysis.evidence.length === 0;
 }
 
 export class MessageService {

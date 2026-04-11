@@ -3,6 +3,9 @@ import type { ChatRequestMode, RetrievalSnapshot } from "../analysis/analysis.ty
 import {
   buildConversationTerms,
   computeTrustBreakdown,
+  extractDomainCandidates,
+  extractNormalizedPhoneNumbers,
+  isExactLookupQuery,
   type RetrievalInput,
   type RetrievalLogWriter,
   type RetrievalStrategy,
@@ -96,7 +99,26 @@ export class LexicalRetrievalStrategy implements RetrievalStrategy {
     }
 
     const rawChunks = await this.repository.searchKnowledgeChunks(searchTerms, topK);
-    const retrievedChunks = rawChunks.sort(
+    const exactPhones = extractNormalizedPhoneNumbers(input.content);
+    const exactDomains = extractDomainCandidates(input.content);
+    const exactLookup = isExactLookupQuery(input.content);
+    const exactFilteredChunks = exactLookup
+      ? rawChunks.filter((chunk) => {
+          const searchable = [
+            chunk.content,
+            chunk.document.title,
+            chunk.document.sourceName ?? "",
+            chunk.document.sourceUrl ?? "",
+            chunk.document.category,
+          ].join(" ").toLowerCase();
+
+          const phoneMatch = exactPhones.length === 0 || exactPhones.some((phone) => searchable.includes(phone));
+          const domainMatch = exactDomains.length === 0 || exactDomains.some((domain) => searchable.includes(domain));
+          return phoneMatch && domainMatch;
+        })
+      : rawChunks;
+    const chunksToRank = exactFilteredChunks.length > 0 ? exactFilteredChunks : rawChunks;
+    const retrievedChunks = chunksToRank.sort(
       (left, right) => scoreRetrievedChunk(right, searchTerms) - scoreRetrievedChunk(left, searchTerms),
     );
 

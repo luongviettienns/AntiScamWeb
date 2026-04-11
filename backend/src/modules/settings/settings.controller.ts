@@ -8,6 +8,7 @@ function getAdminUserId(req: Request) {
 
 type SettingsControllerService = {
   getAiSettings: () => Promise<unknown>;
+  getPublicRuntimeAiInfo: () => Promise<unknown>;
   testGeminiApiKey: (apiKey: string) => Promise<unknown>;
   updateGeminiApiKey: (input: { apiKey: string; adminUserId: string; applyImmediately?: boolean }) => Promise<unknown>;
 };
@@ -17,6 +18,11 @@ export class SettingsController {
 
   getAiSettings = async (_req: Request, res: Response) => {
     const result = await this.service.getAiSettings();
+    return sendSuccess(res, result);
+  };
+
+  getPublicRuntimeAiInfo = async (_req: Request, res: Response) => {
+    const result = await this.service.getPublicRuntimeAiInfo();
     return sendSuccess(res, result);
   };
 

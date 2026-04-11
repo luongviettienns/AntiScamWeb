@@ -50,6 +50,21 @@ export function buildConversationTerms(input: {
   return Array.from(new Set([...priorityTerms.filter((term) => words.includes(term)), ...words])).slice(0, 10);
 }
 
+export function extractNormalizedPhoneNumbers(value: string) {
+  const matches = value.match(/(?:\+?84|0)\d{8,10}/g) ?? [];
+  return Array.from(new Set(matches.map((item) => item.replace(/\D/g, "")).filter((item) => item.length >= 9)));
+}
+
+export function extractDomainCandidates(value: string) {
+  const normalized = normalizeForSearch(value);
+  const matches = normalized.match(/(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? [];
+  return Array.from(new Set(matches.map((item) => item.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, ""))));
+}
+
+export function isExactLookupQuery(content: string) {
+  return extractNormalizedPhoneNumbers(content).length === 1 || extractDomainCandidates(content).length >= 1;
+}
+
 export function scoreRetrievedChunk(chunk: RetrievedChunk, searchTerms: string[]) {
   const searchable = normalizeForSearch(
     [chunk.content, chunk.document.title, chunk.document.category, chunk.document.sourceName ?? ""].join(" "),

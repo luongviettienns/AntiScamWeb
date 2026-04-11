@@ -5,31 +5,75 @@ import { decryptSecret, encryptSecret, maskSecret } from "../../utils/secret-cry
 import { SettingsRepository } from "./settings.repository.js";
 
 const GEMINI_API_KEY_SETTING = "GEMINI_API_KEY";
+const GEMINI_PRIMARY_MODEL_SETTING = "GEMINI_PRIMARY_MODEL";
+const GEMINI_FALLBACK_MODELS_SETTING = "GEMINI_FALLBACK_MODELS";
+const GEMINI_RESEARCH_PRIMARY_MODEL_SETTING = "GEMINI_RESEARCH_PRIMARY_MODEL";
+const GEMINI_RESEARCH_FALLBACK_MODELS_SETTING = "GEMINI_RESEARCH_FALLBACK_MODELS";
+const AVAILABLE_MODELS = ["gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemini-2.5-flash"];
+
+function parseModelList(value: string | null | undefined) {
+  return (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function sanitizeModels(models: string[]) {
+  return models.filter((model) => AVAILABLE_MODELS.includes(model));
+}
+
+function readSecretSetting(valueEncrypted: string, fallback: string) {
+  try {
+    return decryptSecret(valueEncrypted);
+  } catch (error) {
+    logger.warn(
+      {
+        errorMessage: error instanceof Error ? error.message : String(error),
+      },
+      "Failed to decrypt secret setting, falling back to env value",
+    );
+    return fallback;
+  }
+}
 
 export class SettingsService {
   constructor(private readonly repository: SettingsRepository) {}
 
   async getAiSettings() {
-    const setting = await this.repository.findByKey(GEMINI_API_KEY_SETTING);
-    if (setting) {
-      const decrypted = decryptSecret(setting.valueEncrypted);
-      return {
-        configured: Boolean(decrypted),
-        provider: "gemini" as const,
-        apiKeyMasked: maskSecret(decrypted),
-        source: "db" as const,
-        updatedAt: setting.updatedAt,
-        updatedByUserId: setting.updatedByUserId,
-      };
-    }
+    const [keySetting, primaryModelSetting, fallbackModelsSetting, researchPrimaryModelSetting, researchFallbackModelsSetting] = await Promise.all([
+      this.repository.findByKey(GEMINI_API_KEY_SETTING),
+      this.repository.findByKey(GEMINI_PRIMARY_MODEL_SETTING),
+      this.repository.findByKey(GEMINI_FALLBACK_MODELS_SETTING),
+      this.repository.findByKey(GEMINI_RESEARCH_PRIMARY_MODEL_SETTING),
+      this.repository.findByKey(GEMINI_RESEARCH_FALLBACK_MODELS_SETTING),
+    ]);
+
+    const configured = keySetting ? Boolean(readSecretSetting(keySetting.valueEncrypted, env.GEMINI_API_KEY)) : Boolean(env.GEMINI_API_KEY);
+    const apiKeyMasked = keySetting
+      ? maskSecret(readSecretSetting(keySetting.valueEncrypted, env.GEMINI_API_KEY))
+      : maskSecret(env.GEMINI_API_KEY);
 
     return {
-      configured: Boolean(env.GEMINI_API_KEY),
+      configured,
       provider: "gemini" as const,
-      apiKeyMasked: maskSecret(env.GEMINI_API_KEY),
-      source: env.GEMINI_API_KEY ? ("env" as const) : null,
-      updatedAt: null,
-      updatedByUserId: null,
+      apiKeyMasked,
+      source: keySetting ? ("db" as const) : env.GEMINI_API_KEY ? ("env" as const) : null,
+      updatedAt: keySetting?.updatedAt ?? null,
+      updatedByUserId: keySetting?.updatedByUserId ?? null,
+      currentModel: primaryModelSetting?.valueEncrypted || env.GEMINI_MODEL,
+      fallbackModels: sanitizeModels(parseModelList(fallbackModelsSetting?.valueEncrypted || env.GEMINI_FALLBACK_MODELS)),
+      currentResearchModel: researchPrimaryModelSetting?.valueEncrypted || env.GEMINI_RESEARCH_MODEL || env.GEMINI_MODEL,
+      researchFallbackModels: sanitizeModels(parseModelList(researchFallbackModelsSetting?.valueEncrypted || env.GEMINI_RESEARCH_FALLBACK_MODELS)),
+      availableModels: [...AVAILABLE_MODELS],
+    };
+  }
+
+  async getPublicRuntimeAiInfo() {
+    const settings = await this.getAiSettings();
+    return {
+      provider: settings.provider,
+      currentModel: settings.currentModel,
+      researchModel: settings.currentResearchModel,
     };
   }
 

@@ -5,6 +5,9 @@ import { VectorStoreService } from "../../services/vector-store.service.js";
 import {
   buildConversationTerms,
   computeTrustBreakdown,
+  extractDomainCandidates,
+  extractNormalizedPhoneNumbers,
+  isExactLookupQuery,
   type RetrievalInput,
   type RetrievalStrategy,
   scoreRetrievedChunk,
@@ -39,13 +42,36 @@ export class SemanticRetrievalStrategy implements RetrievalStrategy {
 
     const topK = input.topK ?? env.SEMANTIC_TOP_K;
     const queryText = [input.content, input.activeTopic ?? "", input.conversationSummary ?? ""].filter(Boolean).join(" | ");
+    const exactPhones = extractNormalizedPhoneNumbers(input.content);
+    const exactDomains = extractDomainCandidates(input.content);
+    const exactLookup = isExactLookupQuery(input.content);
+
+    if (exactLookup) {
+      return {
+        searchTerms,
+        retrievedChunks: [],
+        retrievedEvidence: [],
+        queryText,
+        topK,
+        cacheHit: false,
+        strategy: this.name,
+      };
+    }
+
     const candidateChunks = await this.repository.listKnowledgeChunksForSemanticSearch({
       activeTopic: input.activeTopic,
       limit: Math.max(topK * 12, 40),
     });
 
     const results = await this.vectorStore.search(queryText, candidateChunks, topK, env.SEMANTIC_MIN_SCORE);
-    const retrievedChunks = results.map((item) => item.chunk);
+    const retrievedChunks = results
+      .map((item) => item.chunk)
+      .filter((chunk) => {
+        const searchable = [chunk.content, chunk.document.title, chunk.document.sourceUrl ?? ""].join(" ").toLowerCase();
+        const phoneMatch = exactPhones.length === 0 || exactPhones.some((phone) => searchable.includes(phone));
+        const domainMatch = exactDomains.length === 0 || exactDomains.some((domain) => searchable.includes(domain));
+        return phoneMatch && domainMatch;
+      });
 
     return {
       searchTerms,

@@ -5,7 +5,7 @@ import type { GroundingProvider } from "../../services/grounding/grounding-provi
 import { NoopGroundingProvider } from "../../services/grounding/noop-grounding.provider.js";
 import { SerperGroundingProvider } from "../../services/grounding/serper-grounding.provider.js";
 import { createEmptyGroundingMetadata } from "../../services/grounding/grounding-utils.js";
-import { analyzeMessageContent, isLikelySmallTalk, type AnalysisOutput } from "../messages/message.analysis.js";
+import { analyzeMessageContent, isLikelySmallTalk, isNewsSensitiveRumorPrompt, type AnalysisOutput } from "../messages/message.analysis.js";
 import type {
   AnalysisExplanation,
   ChatRequestMode,
@@ -89,6 +89,78 @@ function isGroundedAnalysisResult(value: unknown): value is GeminiGroundedAnalys
   return typeof value === "object" && value !== null && "grounding" in value;
 }
 
+function mergeGroundingIntoEvidence(analysis: AnalysisOutput, grounding: GroundingMetadata) {
+  if (!grounding.used || grounding.sources.length === 0) {
+    return analysis.evidence;
+  }
+
+  const merged = [
+    ...grounding.sources.map((source) => ({
+      title: source.title,
+      excerpt: source.excerpt,
+      sourceUrl: source.sourceUrl,
+      sourceName: source.sourceName,
+      trustScore: source.trustScore,
+      sourceType: source.sourceType,
+      searchQuery: source.searchQuery,
+      grounded: source.grounded,
+    })),
+    ...analysis.evidence,
+  ];
+
+  return merged.filter((item, index, collection) => {
+    const key = [
+      typeof item.title === "string" ? item.title : "",
+      typeof item.sourceUrl === "string" ? item.sourceUrl : "",
+      typeof item.excerpt === "string" ? item.excerpt.slice(0, 80) : "",
+    ].join("|");
+
+    return collection.findIndex((candidate) => {
+      const candidateKey = [
+        typeof candidate.title === "string" ? candidate.title : "",
+        typeof candidate.sourceUrl === "string" ? candidate.sourceUrl : "",
+        typeof candidate.excerpt === "string" ? candidate.excerpt.slice(0, 80) : "",
+      ].join("|");
+      return candidateKey === key;
+    }) === index;
+  });
+}
+
+function synthesizeGroundingFromEvidence(evidence: AnalysisOutput["evidence"]): GroundingMetadata {
+  const sources = evidence
+    .filter((item): item is AnalysisOutput["evidence"][number] & { title: string } => {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        return false;
+      }
+
+      return typeof item.title === "string" && (
+        typeof item.sourceUrl === "string" ||
+        typeof item.sourceType === "string" ||
+        typeof item.searchQuery === "string" ||
+        item.grounded === true
+      );
+    })
+    .map((item): GroundingMetadata["sources"][number] => ({
+      title: item.title,
+      sourceName: typeof item.sourceName === "string" ? item.sourceName : null,
+      sourceUrl: typeof item.sourceUrl === "string" ? item.sourceUrl : null,
+      excerpt: typeof item.excerpt === "string" ? item.excerpt : "",
+      trustScore: typeof item.trustScore === "number" ? item.trustScore : null,
+      sourceType: item.sourceType === "OFFICIAL" || item.sourceType === "NEWS" || item.sourceType === "COMMUNITY"
+        ? item.sourceType
+        : "COMMUNITY",
+      searchQuery: typeof item.searchQuery === "string" ? item.searchQuery : null,
+      grounded: item.grounded !== false,
+    }));
+
+  return {
+    used: sources.length > 0,
+    provider: sources.length > 0 ? "serper" : null,
+    searchQueries: Array.from(new Set(sources.map((item) => item.searchQuery).filter((value): value is string => typeof value === "string" && value.length > 0))),
+    sources,
+  };
+}
+
 function createAnalysisExplanation(params: {
   analysis: AnalysisOutput;
   trustAssessment: TrustAssessment;
@@ -154,9 +226,10 @@ export class AnalysisService {
     retrieval: RetrievalSnapshot;
   }) {
     const isSmallTalk = isLikelySmallTalk(params.content);
+    const isNewsSensitivePrompt = isNewsSensitiveRumorPrompt(params.content);
     const effectiveMode: ChatRequestMode =
       params.mode === "auto"
-        ? (isSmallTalk ? "prompt_only" : "rag")
+        ? (isSmallTalk ? "prompt_only" : "research")
         : params.mode;
     const analysisMode = toAnalysisMode(effectiveMode);
     const promptDecision = this.adaptivePromptService.decide({
@@ -167,7 +240,7 @@ export class AnalysisService {
       context: params.context,
       retrieval: params.retrieval,
     });
-    const trustAssessment = assessTrust(params.retrieval);
+    let trustAssessment = assessTrust(params.retrieval);
     const startedAt = Date.now();
     let analysis: AnalysisOutput = analyzeMessageContent(params.content, analysisMode);
     let modelName = "local-rule-engine-v1";
@@ -211,6 +284,7 @@ export class AnalysisService {
       }
     } else if (this.geminiService.isConfigured) {
       try {
+        const researchMode = effectiveMode === "research";
         const providerInput = {
           conversationId: params.conversationId,
           content: params.content,
@@ -223,33 +297,78 @@ export class AnalysisService {
             params.context.recentMessages,
             effectiveMode === "rag_context" ? 3 : 2,
           ),
-          retrievedEvidence: params.retrieval.retrievedEvidence,
+          retrievedEvidence: researchMode || isNewsSensitivePrompt ? [] : params.retrieval.retrievedEvidence,
+          preferExternalGroundingOnly: isNewsSensitivePrompt,
         };
         let providerResult;
-        if (shouldUseGrounding) {
-          try {
-            grounding = await this.groundingProvider.search({
-              ...providerInput,
-              mode: analysisMode,
-            });
-            providerResult = await this.geminiService.analyzeMessageWithExternalGrounding({
-              ...providerInput,
-              groundingMetadata: grounding,
-            });
-          } catch (groundingError) {
-            logger.warn(
-              {
-                conversationId: params.conversationId ?? null,
-                mode: params.mode,
-                effectiveMode,
-                groundingProvider: this.groundingProvider.name,
-                errorMessage: groundingError instanceof Error ? groundingError.message : String(groundingError),
-              },
-              "Serper grounded analysis failed, retrying with standard Gemini analysis",
-            );
-            providerResult = await this.geminiService.analyzeMessage(providerInput);
-          }
-        } else {
+          if (shouldUseGrounding) {
+            try {
+              grounding = await this.groundingProvider.search({
+                ...providerInput,
+                mode: analysisMode,
+              });
+
+              if (isNewsSensitivePrompt && (!grounding.used || grounding.sources.length === 0)) {
+                providerResult = {
+                  ...analyzeMessageContent(params.content, analysisMode),
+                  summary: "Chưa có đủ nguồn web đáng tin cậy để kiểm chứng nhận định thời sự/đầu tư này.",
+                  riskLevel: "LOW" as const,
+                  riskScore: 8,
+                  confidenceNote: "Chưa có đủ nguồn web đáng tin cậy để xác minh phát biểu này, nên cần giữ thái độ thận trọng và không nên hành động dựa trên tin đồn.",
+                  suspiciousSigns: [],
+                  evidence: [],
+                  recommendations: [
+                    "Chỉ tin khi có nguồn báo chí chính thống hoặc cơ quan uy tín xác nhận.",
+                    "Không ra quyết định đầu tư hoặc chia sẻ thông tin chỉ dựa trên tin đồn chưa kiểm chứng.",
+                  ],
+                  followUpQuestions: [
+                    "Bạn có link bài báo, bài đăng hoặc nguồn gốc cụ thể của thông tin này không?",
+                  ],
+                  assistantContent: "Chưa có đủ nguồn web đáng tin cậy để kiểm chứng phát biểu này.",
+                  activeTopic: null,
+                };
+              } else {
+                providerResult = await this.geminiService.analyzeMessageWithExternalGrounding({
+                  ...providerInput,
+                  groundingMetadata: grounding,
+                });
+              }
+            } catch (groundingError) {
+              logger.warn(
+                {
+                  conversationId: params.conversationId ?? null,
+                  mode: params.mode,
+                  effectiveMode,
+                  groundingProvider: this.groundingProvider.name,
+                  errorMessage: groundingError instanceof Error ? groundingError.message : String(groundingError),
+                },
+                "Serper grounded analysis failed, retrying with standard Gemini analysis",
+              );
+              if (isNewsSensitivePrompt) {
+                providerResult = {
+                  ...analyzeMessageContent(params.content, analysisMode),
+                  summary: "Chưa thể kiểm chứng phát biểu thời sự/đầu tư này do chưa truy xuất được nguồn web đáng tin cậy.",
+                  riskLevel: "LOW" as const,
+                  riskScore: 8,
+                  confidenceNote: "Không có đủ nguồn web đáng tin cậy để xác minh claim này, nên cần giữ kết luận thận trọng.",
+                  suspiciousSigns: [],
+                  evidence: [],
+                  recommendations: [
+                    "Không nên hành động hoặc đầu cơ dựa trên thông tin chưa kiểm chứng.",
+                    "Kiểm tra lại với báo chí chính thống hoặc nguồn chính thức trước khi tin.",
+                  ],
+                  followUpQuestions: [
+                    "Bạn có nguồn gốc cụ thể của tin này để mình kiểm tra tiếp không?",
+                  ],
+                  assistantContent: "Chưa thể kiểm chứng claim này do chưa có nguồn web đáng tin cậy.",
+                  activeTopic: null,
+                };
+              } else {
+                providerResult = await this.geminiService.analyzeMessage(providerInput);
+              }
+            }
+          } else {
+
           providerResult = await this.geminiService.analyzeMessage(providerInput);
         }
         analysis = providerResult;
@@ -298,13 +417,29 @@ export class AnalysisService {
       }
     }
 
-    if (analysis.riskLevel !== "LOW" && analysis.evidence.length === 0 && params.retrieval.retrievedEvidence.length > 0) {
+    if (!isNewsSensitivePrompt && analysis.riskLevel !== "LOW" && analysis.evidence.length === 0 && params.retrieval.retrievedEvidence.length > 0) {
       analysis.evidence = params.retrieval.retrievedEvidence.map((item) => ({
         title: item.title,
         excerpt: item.excerpt,
         sourceUrl: item.sourceUrl ?? null,
         trustScore: item.trustScore ?? null,
       }));
+    }
+
+    analysis.evidence = mergeGroundingIntoEvidence(analysis, grounding);
+
+    if (isNewsSensitivePrompt) {
+      trustAssessment = grounding.used && grounding.sources.length > 0
+        ? {
+            evidenceStrength: "moderate",
+            analysisTrustScore: 0.62,
+            trustExplanation: "Kết luận chỉ nên dựa trên các nguồn web đã đối chiếu; nếu nguồn còn ít thì cần giữ thái độ thận trọng.",
+          }
+        : {
+            evidenceStrength: "weak",
+            analysisTrustScore: 0.35,
+            trustExplanation: "Chưa có đủ nguồn web đáng tin cậy để kiểm chứng claim thời sự/đầu tư này.",
+          };
     }
 
     if (trustAssessment.evidenceStrength === "weak") {
@@ -322,6 +457,10 @@ export class AnalysisService {
           ]),
         ).slice(0, 2);
       }
+    }
+
+    if (!isNewsSensitivePrompt && (!grounding.used || grounding.sources.length === 0)) {
+      grounding = synthesizeGroundingFromEvidence(analysis.evidence);
     }
 
     analysis.analysisConfidence = trustAssessment.analysisTrustScore;

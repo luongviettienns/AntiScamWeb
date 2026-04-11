@@ -119,7 +119,8 @@ const ChatBox = ({
           confidenceNote: message.analysis.confidenceNote,
           recommendations: message.analysis.recommendations || [],
           suspiciousSigns: message.analysis.suspiciousSigns || [],
-          sources: message.usage?.grounding?.sources || [],
+          webSources: message.usage?.grounding?.sources || [],
+          evidence: message.analysis.evidence || [],
           reason:
             message.analysis.confidenceNote
               ? `Căn cứ phân tích: ${message.analysis.confidenceNote}`
@@ -158,7 +159,8 @@ const ChatBox = ({
             confidenceNote: preview.analysis.confidenceNote,
             recommendations: preview.analysis.recommendations || [],
             suspiciousSigns: preview.analysis.suspiciousSigns || [],
-            sources: preview.usage?.grounding?.sources || [],
+            webSources: preview.usage?.grounding?.sources || [],
+            evidence: preview.analysis.evidence || [],
             reason: preview.analysis.confidenceNote ? `Căn cứ phân tích: ${preview.analysis.confidenceNote}` : undefined,
           },
           grounding: preview.usage?.grounding,

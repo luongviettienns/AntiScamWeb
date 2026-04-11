@@ -30,6 +30,8 @@ const envSchema = z.object({
   GEMINI_MAX_RETRIES: z.coerce.number().default(2),
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_MODEL: z.string().default("gemini-3-flash-preview"),
+  GEMINI_FALLBACK_MODELS: z.string().default(""),
+  GEMINI_RESEARCH_FALLBACK_MODELS: z.string().default(""),
   SETTINGS_ENCRYPTION_KEY: z.string().min(1, "SETTINGS_ENCRYPTION_KEY is required").default("dev-only-settings-encryption-key-change-me"),
   ENABLE_WEB_GROUNDING: z
     .string()

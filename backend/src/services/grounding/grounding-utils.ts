@@ -149,16 +149,16 @@ export function rankGroundingSource(params: {
   sourceName?: string | null;
 }) {
   const sourceTypeWeight =
-    params.sourceType === "OFFICIAL" ? 300 : params.sourceType === "NEWS" ? 200 : 100;
+    params.sourceType === "OFFICIAL" ? 400 : params.sourceType === "NEWS" ? 250 : 80;
   const trustWeight = Math.round((params.trustScore ?? 0) * 100);
   const qualityPenalty = isLowQualityGroundingSource({
     title: params.title,
     sourceUrl: params.sourceUrl,
     sourceName: params.sourceName ?? null,
   })
-    ? 120
+    ? 140
     : 0;
-  const preferredDomainBonus = isPreferredGroundingDomain(params.sourceUrl, params.sourceName ?? null) ? 140 : 0;
+  const preferredDomainBonus = isPreferredGroundingDomain(params.sourceUrl, params.sourceName ?? null) ? 180 : 0;
 
   return sourceTypeWeight + trustWeight + preferredDomainBonus - qualityPenalty;
 }

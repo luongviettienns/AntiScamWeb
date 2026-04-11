@@ -45,6 +45,48 @@ const conversationalPatterns = [
   "bạn ơi",
 ];
 
+const newsRumorPatterns = [
+  "bom",
+  "đánh bom",
+  "danh bom",
+  "tấn công",
+  "tan cong",
+  "xung đột",
+  "xung dot",
+  "chiến tranh",
+  "chien tranh",
+  "giá vàng",
+  "gia vang",
+  "giá dầu",
+  "gia dau",
+  "vàng",
+  "vang",
+  "dầu",
+  "dau",
+  "thị trường",
+  "thi truong",
+  "cổ phiếu",
+  "co phieu",
+  "chứng khoán",
+  "chung khoan",
+  "usd",
+  "oil",
+  "tin đồn",
+  "tin don",
+  "rò rỉ",
+  "ro ri",
+  "mới nhất",
+  "moi nhat",
+  "hôm nay",
+  "hom nay",
+  "vừa",
+  "vua",
+  "tăng",
+  "tang",
+  "giảm",
+  "giam",
+];
+
 const scamCheckIntentMarkers = [
   "lua dao",
   "lừa đảo",
@@ -100,6 +142,11 @@ export function isLikelySmallTalk(content: string) {
   }
 
   return conversationalPatterns.some((pattern) => normalized.includes(pattern)) || wordCount <= 4;
+}
+
+export function isNewsSensitiveRumorPrompt(content: string) {
+  const normalized = normalizeText(content);
+  return newsRumorPatterns.some((pattern) => normalized.includes(normalizeText(pattern)));
 }
 
 export function analyzeMessageContent(content: string, mode: AnalysisMode): AnalysisOutput {

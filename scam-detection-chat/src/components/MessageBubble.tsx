@@ -147,13 +147,25 @@ const MessageBubble = ({ message }: { message: any }) => {
                 </div>
               )}
 
-              {analysis.sources?.length > 0 && (
+              {analysis.webSources?.length > 0 && (
                 <div className="pt-2">
-                  <p className="text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">Nguồn tham chiếu (RAG)</p>
+                  <p className="text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">Nguồn web đã đối chiếu</p>
                   <div className="flex flex-wrap gap-2">
-                    {analysis.sources.map((src: any, i: number) => {
-                      const href = src.sourceUrl || src.url || '#';
-                      const label = src.title || src.sourceName || src.sourceUrl || src.url || `Nguồn ${i + 1}`;
+                    {analysis.webSources.map((src: any, i: number) => {
+                      const href = src.sourceUrl || src.url || null;
+                      const label = src.title || src.sourceName || src.sourceUrl || src.url || `Nguồn web ${i + 1}`;
+
+                      if (!href) {
+                        return (
+                          <span
+                            key={i}
+                            className="inline-flex items-center gap-1.5 bg-slate-200/50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 px-2 py-1.5 rounded-md text-xs"
+                          >
+                            <LinkIcon className="w-3 h-3" />
+                            <span className="max-w-[150px] truncate">{label}</span>
+                          </span>
+                        );
+                      }
 
                       return (
                         <a 
@@ -166,6 +178,28 @@ const MessageBubble = ({ message }: { message: any }) => {
                           <LinkIcon className="w-3 h-3" />
                           <span className="max-w-[150px] truncate">{label}</span>
                         </a>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {analysis.evidence?.length > 0 && (
+                <div className="pt-2">
+                  <p className="text-xs font-bold text-slate-500 mb-2 uppercase tracking-wide">Bằng chứng nội bộ / căn cứ phân tích</p>
+                  <div className="flex flex-wrap gap-2">
+                    {analysis.evidence.map((src: any, i: number) => {
+                      const label = src.title || src.sourceName || `Bằng chứng ${i + 1}`;
+                      const detail = src.excerpt || src.summary || src.sourceUrl || '';
+
+                      return (
+                        <span
+                          key={i}
+                          className="inline-flex items-center gap-1.5 bg-white/60 dark:bg-slate-900/40 border border-slate-200/50 dark:border-slate-700/50 text-slate-700 dark:text-slate-300 px-2 py-1.5 rounded-md text-xs"
+                          title={detail}
+                        >
+                          <span className="max-w-[220px] truncate">{label}</span>
+                        </span>
                       );
                     })}
                   </div>

@@ -51,6 +51,7 @@ export type GeminiAnalysisInput = {
     excerpt: string;
   }>;
   groundingMetadata?: GroundingMetadata | null;
+  preferExternalGroundingOnly?: boolean;
 };
 
 export type GeminiChatResult = {
@@ -153,7 +154,7 @@ function formatExternalGrounding(
 
 function buildPromptContext(input: GeminiAnalysisInput) {
   const compactSummary = input.conversationSummary?.slice(0, 180) ?? "Chưa có";
-  return [
+  const sections = [
     `Chế độ phân tích: ${input.mode}`,
     `Prompt profile: ${input.promptProfile ? JSON.stringify(input.promptProfile) : "default"}`,
     `Tóm tắt conversation hiện tại: ${compactSummary}`,
@@ -162,15 +163,21 @@ function buildPromptContext(input: GeminiAnalysisInput) {
     "Hội thoại gần đây:",
     formatRecentMessages(input.recentMessages),
     "",
-    "Evidence truy hồi:",
-    formatRetrievedEvidence(input.retrievedEvidence),
-    "",
+  ];
+
+  if (input.mode !== "RESEARCH" && !input.preferExternalGroundingOnly) {
+    sections.push("Evidence truy hồi:", formatRetrievedEvidence(input.retrievedEvidence), "");
+  }
+
+  sections.push(
     "Nguồn web grounding:",
     formatExternalGrounding(input.groundingMetadata),
     "",
     "Nội dung người dùng vừa gửi:",
     input.content,
-  ].join("\n");
+  );
+
+  return sections.join("\n");
 }
 
 function buildChatPrompt(input: GeminiAnalysisInput) {
@@ -217,6 +224,9 @@ function buildAnalysisPrompt(input: GeminiAnalysisInput) {
     "Bạn là chuyên gia tiếng Việt về phát hiện lừa đảo số và đánh giá rủi ro hội thoại.",
     "Đây là ANALYSIS MODE: nhiệm vụ là phân tích nội dung đáng ngờ và trả về đúng một JSON hợp lệ, không markdown, không giải thích ngoài JSON.",
     "Ưu tiên ngắn gọn, rõ ràng, thực tế, không phán đoán quá mức.",
+    input.preferExternalGroundingOnly
+      ? "Với câu hỏi tin tức/thời sự/đầu tư/địa chính trị mang tính kiểm chứng, chỉ dùng nguồn web grounding làm căn cứ chính; không dùng evidence truy hồi nội bộ làm bằng chứng chính. Nếu nguồn web không đủ tốt hoặc không có, hãy trả kết luận thận trọng và nói chưa đủ nguồn kiểm chứng."
+      : "",
     evidencePolicyInstruction,
     riskPostureInstruction,
     responseDepthInstruction,
@@ -603,21 +613,53 @@ export class GeminiService {
 
   async analyzeMessageWithExternalGrounding(input: GeminiAnalysisInput): Promise<GeminiGroundedAnalysisResult> {
     const result = await this.analyzeMessage(input);
-    const grounding = input.groundingMetadata ?? {
+    const initialGrounding = input.groundingMetadata ?? {
       used: false,
       provider: null,
       searchQueries: [],
       sources: [] as GroundingSource[],
     };
 
-    const mergedEvidence = [
-      ...grounding.sources,
-      ...result.evidence.filter((item) => {
-        const title = typeof item.title === "string" ? item.title : null;
-        const sourceUrl = typeof item.sourceUrl === "string" ? item.sourceUrl : null;
-        return !grounding.sources.some((source) => source.title === title && source.sourceUrl === sourceUrl);
-      }),
-    ];
+    const mergedEvidence = input.preferExternalGroundingOnly
+      ? [...initialGrounding.sources]
+      : [
+          ...initialGrounding.sources,
+          ...result.evidence.filter((item) => {
+            const title = typeof item.title === "string" ? item.title : null;
+            const sourceUrl = typeof item.sourceUrl === "string" ? item.sourceUrl : null;
+            return !initialGrounding.sources.some((source) => source.title === title && source.sourceUrl === sourceUrl);
+          }),
+        ];
+
+    const synthesizedGroundingSources = mergedEvidence.filter((item): item is GroundingSource => {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        return false;
+      }
+
+      return (
+        typeof item.title === "string" &&
+        ((typeof item.sourceUrl === "string" && item.sourceUrl.length > 0) ||
+          (typeof item.sourceType === "string" && typeof item.searchQuery === "string"))
+      );
+    }).map((item) => ({
+      title: item.title,
+      sourceName: typeof item.sourceName === "string" ? item.sourceName : null,
+      sourceUrl: typeof item.sourceUrl === "string" ? item.sourceUrl : null,
+      excerpt: typeof item.excerpt === "string" ? item.excerpt : "",
+      trustScore: typeof item.trustScore === "number" ? item.trustScore : null,
+      sourceType: typeof item.sourceType === "string" ? item.sourceType : "COMMUNITY",
+      searchQuery: typeof item.searchQuery === "string" ? item.searchQuery : null,
+      grounded: "grounded" in item ? Boolean(item.grounded) : true,
+    }));
+
+    const grounding = initialGrounding.sources.length > 0
+      ? initialGrounding
+      : {
+          used: synthesizedGroundingSources.length > 0,
+          provider: synthesizedGroundingSources.length > 0 ? "serper" as const : null,
+          searchQueries: Array.from(new Set(synthesizedGroundingSources.map((item) => item.searchQuery).filter((value): value is string => typeof value === "string" && value.length > 0))),
+          sources: synthesizedGroundingSources,
+        };
 
     return {
       ...result,

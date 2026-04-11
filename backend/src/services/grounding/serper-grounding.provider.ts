@@ -22,7 +22,7 @@ type SerperResponse = {
   peopleAlsoAsk?: Array<{ title?: string; snippet?: string; link?: string }>;
 };
 
-function normalizeSearchText(value: string) {
+function normalizeSearchTextForMatch(value: string) {
   return value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -32,8 +32,46 @@ function normalizeSearchText(value: string) {
     .trim();
 }
 
+function normalizeSearchTextForQuery(value: string) {
+  return value
+    .normalize("NFC")
+    .replace(/["'`]+/g, " ")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function hasAnyKeyword(content: string, keywords: string[]) {
   return keywords.some((keyword) => content.includes(keyword));
+}
+
+function isNewsSensitiveRumorPrompt(normalizedContent: string) {
+  const newsSignals = ["bom", "danh bom", "danh bom", "tan cong", "xung dot", "chien tranh", "gia vang", "gia dau", "vang", "dau", "thi truong", "co phieu", "chung khoan", "usd", "oil", "tin don", "ro ri", "moi nhat", "hom nay", "vua", "tang", "giam"];
+  return hasAnyKeyword(normalizedContent, newsSignals);
+}
+
+function deriveNewsSensitiveQueries(normalizedContent: string) {
+  const hasBombPhrase = hasAnyKeyword(normalizedContent, ["danh bom", "tan cong bom", "bom no", "khung bo"]);
+  const hasCommodityFocus = hasAnyKeyword(normalizedContent, ["gia vang", "gia dau", "vang", "dau", "usd", "oil", "thi truong", "co phieu", "chung khoan"]);
+  const hasGeopolitics = hasAnyKeyword(normalizedContent, ["xung dot", "chien tranh", "trung dong", "ukraine", "nga", "israel", "iran", "my", "my sap", "my sẽ", "my se"]);
+
+  const queries: string[] = [];
+
+  if (hasBombPhrase) {
+    queries.push("đánh bom tin tức", "đánh bom cảnh báo", "tin tức đánh bom");
+  }
+
+  if (hasCommodityFocus && hasGeopolitics) {
+    queries.push("giá vàng xung đột tin tức", "giá dầu xung đột tin tức", "thị trường vàng dầu tin tức");
+  } else if (hasCommodityFocus) {
+    queries.push("giá vàng tin tức", "giá dầu tin tức", "thị trường vàng dầu tin tức");
+  }
+
+  if (!hasBombPhrase && !hasCommodityFocus && hasGeopolitics) {
+    queries.push("tin tức địa chính trị", "tin tức xung đột", "cảnh báo tin tức thế giới");
+  }
+
+  return queries;
 }
 
 function deriveIntentQueries(normalizedContent: string, activeTopic?: string | null) {
@@ -48,44 +86,63 @@ function deriveIntentQueries(normalizedContent: string, activeTopic?: string | n
   const isPhoneCheck = hasAnyKeyword(normalizedContent, ["so dien thoai", "sdt"]);
 
   if (isBankImpersonation) {
-    queries.push("canh bao gia mao ngan hang");
-    queries.push("site:gov.vn gia mao ngan hang");
-    queries.push("site:vnexpress.net gia mao ngan hang");
+    queries.push("site:gov.vn canh bao gia mao ngan hang");
+    queries.push("site:sbv.gov.vn gia mao ngan hang");
+    queries.push("site:ncsc.gov.vn canh bao ngan hang");
     if (isLinkPhishing) {
-      queries.push("canh bao link gia mao ngan hang");
+      queries.push("site:gov.vn canh bao link gia mao ngan hang");
     }
   }
 
   if (isShipperScam || (isAdvancePayment && hasAnyKeyword(normalizedContent, ["shipper", "giao hang", "don hang"]))) {
-    queries.push("canh bao gia mao shipper chuyen khoan");
-    queries.push("site:gov.vn lua dao giao hang xin otp");
+    queries.push("site:gov.vn canh bao gia mao shipper chuyen khoan");
+    queries.push("site:ncsc.gov.vn lua dao giao hang xin otp");
     queries.push("site:vnexpress.net lua dao shipper");
   }
 
   if (isAdvancePayment && !isShipperScam) {
-    queries.push("canh bao lua dao chuyen khoan truoc");
-    queries.push("site:gov.vn lua dao chuyen khoan truoc");
+    queries.push("site:gov.vn canh bao lua dao chuyen khoan truoc");
+    queries.push("site:ncsc.gov.vn lua dao chuyen khoan truoc");
   }
 
   if (isPhoneCheck) {
-    queries.push("cach kiem tra so dien thoai lua dao");
-    queries.push("site:gov.vn so dien thoai lua dao");
+    queries.push("site:gov.vn cach kiem tra so dien thoai lua dao");
+    queries.push("site:ncsc.gov.vn so dien thoai lua dao");
   }
 
   if (queries.length === 0 && activeTopic) {
-    queries.push(`${activeTopic.replace(/_/g, " ")} canh bao lua dao`);
+    queries.push(`site:gov.vn ${activeTopic.replace(/_/g, " ")} canh bao lua dao`);
   }
 
   return queries;
 }
 
 function deriveSearchQueries(request: GroundingRequest) {
-  const normalizedContent = normalizeSearchText(request.content);
-  const retrievalTitles = (request.retrievedEvidence?.map((item) => normalizeSearchText(item.title)).filter(Boolean) ?? []).slice(0, 2);
-  const intentQueries = deriveIntentQueries(normalizedContent, request.activeTopic);
-  const genericFallback = normalizedContent ? [normalizedContent.slice(0, 96)] : [];
+  const normalizedContentForMatch = normalizeSearchTextForMatch(request.content);
+  const readableContentForQuery = normalizeSearchTextForQuery(request.content);
+  const retrievalTitles = request.mode === "RESEARCH"
+    ? []
+    : (request.retrievedEvidence?.map((item) => normalizeSearchTextForQuery(item.title)).filter(Boolean) ?? []).slice(0, 2);
+  const intentQueries = deriveIntentQueries(normalizedContentForMatch, request.activeTopic);
+
+  const domainMatches = readableContentForQuery.match(/(?:https?:\/\/)?(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/g) ?? [];
+  const domains = Array.from(new Set(domainMatches.map((item) => item.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/$/, ""))));
+  const domainFocusedQueries = domains.flatMap((domain) => [
+    `site:${domain}`,
+    `"${domain}" cảnh báo`,
+    `"${domain}" lừa đảo`,
+    `site:gov.vn "${domain}"`,
+  ]);
+  const newsSensitiveQueries = isNewsSensitiveRumorPrompt(normalizedContentForMatch)
+    ? deriveNewsSensitiveQueries(normalizedContentForMatch)
+    : [];
+  const genericFallback = readableContentForQuery && !isNewsSensitiveRumorPrompt(normalizedContentForMatch)
+    ? [readableContentForQuery.slice(0, 96)]
+    : [];
 
   const querySeeds = [
+    ...domainFocusedQueries,
+    ...newsSensitiveQueries,
     ...intentQueries,
     ...retrievalTitles,
     ...genericFallback,
@@ -177,6 +234,17 @@ export class SerperGroundingProvider implements GroundingProvider {
           return collection.findIndex((candidate) => candidate.sourceUrl === item.sourceUrl && candidate.title === item.title) === index;
         })
         .filter((item) => !isLowQualityGroundingSource(item))
+        .filter((item, _, collection) => {
+          const hasOfficial = collection.some((candidate) => candidate.sourceType === "OFFICIAL");
+          const hasNews = collection.some((candidate) => candidate.sourceType === "NEWS");
+          if (hasOfficial) {
+            return item.sourceType === "OFFICIAL" || item.sourceType === "NEWS";
+          }
+          if (hasNews) {
+            return item.sourceType === "NEWS" || item.sourceType === "OFFICIAL";
+          }
+          return true;
+        })
         .sort((left, right) => {
           const preferredDiff = Number(isPreferredGroundingDomain(right.sourceUrl, right.sourceName ?? null)) - Number(isPreferredGroundingDomain(left.sourceUrl, left.sourceName ?? null));
           if (preferredDiff !== 0) {

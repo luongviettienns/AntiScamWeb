@@ -286,16 +286,31 @@ export class MessageRepository {
       return [] as RetrievedChunk[];
     }
 
+    const phoneTerms = uniqueTerms.filter((term) => /^\d{9,11}$/.test(term));
+    const domainTerms = uniqueTerms.filter((term) => term.includes(".") && term.length >= 8);
+    const exactTerms = [...phoneTerms, ...domainTerms];
+    const searchTerms = exactTerms.length > 0 ? exactTerms : uniqueTerms;
+
     const chunks = await prisma.knowledgeChunk.findMany({
       where: {
         document: {
           status: "ACTIVE",
           language: "vi",
         },
-        OR: uniqueTerms.map((term) => ({
-          content: {
-            contains: term,
-          },
+        OR: searchTerms.map((term) => ({
+          OR: [
+            { content: { contains: term } },
+            {
+              document: {
+                OR: [
+                  { title: { contains: term } },
+                  { sourceName: { contains: term } },
+                  { sourceUrl: { contains: term } },
+                  { category: { contains: term } },
+                ],
+              },
+            },
+          ],
         })),
       },
       include: {
@@ -304,7 +319,18 @@ export class MessageRepository {
       take: Math.max(take * 3, 10),
     });
 
-    return this.mapKnowledgeChunks(chunks).sort((left, right) => right.document.trustScore - left.document.trustScore).slice(0, take);
+    const mapped = this.mapKnowledgeChunks(chunks);
+    return mapped
+      .sort((left, right) => {
+        const leftSearchable = [left.content, left.document.title, left.document.sourceName ?? "", left.document.sourceUrl ?? "", left.document.category].join(" ").toLowerCase();
+        const rightSearchable = [right.content, right.document.title, right.document.sourceName ?? "", right.document.sourceUrl ?? "", right.document.category].join(" ").toLowerCase();
+        const leftMatches = searchTerms.reduce((count, term) => count + (leftSearchable.includes(term.toLowerCase()) ? 1 : 0), 0);
+        const rightMatches = searchTerms.reduce((count, term) => count + (rightSearchable.includes(term.toLowerCase()) ? 1 : 0), 0);
+        const matchDelta = rightMatches - leftMatches;
+        if (matchDelta !== 0) return matchDelta;
+        return right.document.trustScore - left.document.trustScore;
+      })
+      .slice(0, take);
   }
 
   async listKnowledgeChunksForSemanticSearch(params: {

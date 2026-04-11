@@ -120,7 +120,29 @@ test("SerperGroundingProvider derives short intent-focused query for bank phishi
       activeTopic: 'bank_impersonation',
     });
 
-    assert.equal(capturedQuery, 'canh bao gia mao ngan hang');
+    assert.equal(capturedQuery, 'site:gov.vn canh bao gia mao ngan hang');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("SerperGroundingProvider avoids single-token fallback for news rumor prompts", async () => {
+  const originalFetch = globalThis.fetch;
+  const queries: string[] = [];
+  globalThis.fetch = (async (_input, init) => {
+    queries.push(JSON.parse(String(init?.body)).q);
+    return new Response(JSON.stringify({ organic: [] }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const provider = new SerperGroundingProvider();
+    await provider.search({
+      content: 'thông tin mỹ sắp đánh bom vào vùng mỏ vàng thế giới, giá vàng, giá dầu tăng mạnh nên đầu cơ',
+      mode: 'RESEARCH',
+    });
+
+    assert.equal(queries.some((query) => query.trim() === 'bom'), false);
+    assert.equal(queries.some((query) => query.includes('giá vàng') || query.includes('giá dầu') || query.includes('đánh bom')), true);
   } finally {
     globalThis.fetch = originalFetch;
   }
